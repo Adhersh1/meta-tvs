@@ -1,4 +1,4 @@
-From 2740dfa4c46d6e01c637c9c96cd874e82f13ace7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
 Date: Mon, 2 Nov 2026 20:59:44 -0800
 Subject: [PATCH] sctp: Limit how much is queued below a socket
@@ -62,7 +62,7 @@ index c0f97f36389e..180bed8c86ad 100644
  	 * Path.Max.Retrans	    - 5	 attempts (per destination address)
  	 * Max.Init.Retransmits	    - 8	 attempts
 diff --git a/include/net/sctp/structs.h b/include/net/sctp/structs.h
-index e2191b158ac4..806c373e3611 100644
+index e7eb85b59376..2e334db2931a 100644
 --- a/include/net/sctp/structs.h
 +++ b/include/net/sctp/structs.h
 @@ -237,6 +237,11 @@ struct sctp_sock {
@@ -127,7 +127,7 @@ index 23e96305cad7..e52c41d444ec 100644
  	    tp->dst_pending_confirm)
  		tp->dst_pending_confirm = 0;
 diff --git a/net/sctp/outqueue.c b/net/sctp/outqueue.c
-index f440e65b89e9..ee6b2fbdee27 100644
+index cecf1e042216..f3aa0a709225 100644
 --- a/net/sctp/outqueue.c
 +++ b/net/sctp/outqueue.c
 @@ -27,6 +27,7 @@
@@ -138,7 +138,7 @@ index f440e65b89e9..ee6b2fbdee27 100644
  #include <linux/list.h>   /* For struct list_head */
  #include <linux/socket.h>
  #include <linux/ip.h>
-@@ -1084,7 +1085,8 @@ static void sctp_outq_flush_data(struct sctp_flush_ctx *ctx,
+@@ -1127,7 +1128,8 @@ static void sctp_outq_flush_data(struct sctp_flush_ctx *ctx,
  		sctp_transport_burst_limited(ctx->transport);
  
  	/* Finally, transmit new packets.  */
@@ -148,7 +148,7 @@ index f440e65b89e9..ee6b2fbdee27 100644
  		__u32 sid = ntohs(chunk->subh.data_hdr->stream);
  		__u8 stream_state = SCTP_SO(&ctx->asoc->stream, sid)->state;
  
-@@ -1197,6 +1199,122 @@ static void sctp_outq_flush_transports(struct sctp_flush_ctx *ctx)
+@@ -1226,6 +1228,122 @@ static void sctp_outq_flush_transports(struct sctp_flush_ctx *ctx)
  	}
  }
  
@@ -272,10 +272,10 @@ index f440e65b89e9..ee6b2fbdee27 100644
   *
   * Description: Send everything in q which we legally can, subject to
 diff --git a/net/sctp/socket.c b/net/sctp/socket.c
-index 03588ac5c382..01bb01a0d03b 100644
+index d658533f6d65..77b24239a49b 100644
 --- a/net/sctp/socket.c
 +++ b/net/sctp/socket.c
-@@ -5087,6 +5087,10 @@ static int sctp_init_sock(struct sock *sk)
+@@ -5095,6 +5095,10 @@ static int sctp_init_sock(struct sock *sk)
  	sp->frag_interleave = 0;
  	sp->probe_interval = net->sctp.probe_interval;
  
@@ -286,7 +286,7 @@ index 03588ac5c382..01bb01a0d03b 100644
  	/* Create a per socket endpoint structure.  Even if we
  	 * change the data structure relationships, this may still
  	 * be useful for storing pre-connect address information.
-@@ -9694,6 +9698,7 @@ struct proto sctp_prot = {
+@@ -9702,6 +9706,7 @@ struct proto sctp_prot = {
  	.bind        =	sctp_bind,
  	.bind_add    =  sctp_bind_add,
  	.backlog_rcv =	sctp_backlog_rcv,
@@ -294,7 +294,7 @@ index 03588ac5c382..01bb01a0d03b 100644
  	.hash        =	sctp_hash,
  	.unhash      =	sctp_unhash,
  	.no_autobind =	true,
-@@ -9749,6 +9754,7 @@ struct proto sctpv6_prot = {
+@@ -9757,6 +9762,7 @@ struct proto sctpv6_prot = {
  	.bind		= sctp_bind,
  	.bind_add	= sctp_bind_add,
  	.backlog_rcv	= sctp_backlog_rcv,

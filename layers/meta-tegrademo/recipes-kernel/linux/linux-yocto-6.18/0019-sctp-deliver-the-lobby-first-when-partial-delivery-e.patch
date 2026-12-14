@@ -1,0 +1,124 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Austin Schuh <austin.linux@gmail.com>
+Date: Sat, 12 Dec 2026 00:25:03 -0800
+Subject: [PATCH] sctp: deliver the lobby first when partial delivery ends
+
+Messages on a stream with no partial delivery wait in the lobby during
+partial delivery, after they've gone through ordering.  Complete messages
+wait in the reassembly queue until it ends.
+
+When it ends, sctp_ulpq_clear_pd() drains the reassembly queue before it
+empties the lobby.  At that point ulpq->pd_mode is clear and sp->pd_mode
+is not, so with fragment interleave on, sctp_ulpq_tail_event() puts the
+drained messages directly on the receive queue.  They overtake the lobby:
+later SSNs get delivered before earlier ones on the same stream, which
+RFC 9260, Section 6.6 forbids.
+
+Move the association's messages out of the lobby first: they all arrived
+before what the drain delivers.  sp->pd_mode stays set for the drain as
+before, so that it only starts partial delivery again if fragment
+interleave allows that, and with it off, the drained messages still go
+through the lobby.
+
+Found with a stress test program we wrote while working on our userspace
+SCTP message bridge application.  It sends large ordered messages over a
+link with loss and reordering added by netem to a receiver with
+SCTP_PARTIAL_DELIVERY_POINT set.  On an ARM64 board running 6.18.39-rt,
+with SCTP unmodified, it reported messages delivered out of order on
+ordered streams.  Some of that was the partial delivery start fixed
+later in this series, but one stress case only stopped misordering with
+this patch; a stock 6.12.121 kernel misorders 4 messages in each pass of
+it.
+
+The pd_lobby_first case of sctp_inject.sh, added later in this series,
+reproduces this on net/main.  It fails without this patch and passes
+with it.
+
+Fixes: ef5d4cf2f9aa ("[SCTP]: Flush fragment queue when exiting partial delivery.")
+Cc: stable@vger.kernel.org
+Signed-off-by: Austin Schuh <austin.linux@gmail.com>
+
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-5-austin.linux@gmail.com]
+
+---
+ net/sctp/ulpqueue.c | 48 ++++++++++++++++++++++++++++++++-------------
+ 1 file changed, 34 insertions(+), 14 deletions(-)
+
+diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
+index 91b8fc2b2364..19f9d615237e 100644
+--- a/net/sctp/ulpqueue.c
++++ b/net/sctp/ulpqueue.c
+@@ -119,6 +119,28 @@ int sctp_ulpq_tail_data(struct sctp_ulpq *ulpq, struct sctp_chunk *chunk,
+ }
+ 
+ /* Add a new event for propagation to the ULP.  */
++/* Move @asoc's messages from the partial delivery lobby to the receive
++ * queue.  Returns whether there were any.
++ */
++static int sctp_pd_lobby_flush(struct sock *sk,
++			       struct sctp_association *asoc)
++{
++	struct sctp_sock *sp = sctp_sk(sk);
++	struct sctp_ulpevent *event;
++	struct sk_buff *skb, *tmp;
++	int ret = 0;
++
++	sctp_skb_for_each(skb, &sp->pd_lobby, tmp) {
++		event = sctp_skb2event(skb);
++		if (event->asoc == asoc) {
++			__skb_unlink(skb, &sp->pd_lobby);
++			__skb_queue_tail(&sk->sk_receive_queue, skb);
++			ret = 1;
++		}
++	}
++	return ret;
++}
++
+ /* Clear the partial delivery mode for this socket.   Note: This
+  * assumes that no association is currently in partial delivery mode.
+  */
+@@ -141,19 +163,8 @@ int sctp_clear_pd(struct sock *sk, struct sctp_association *asoc)
+ 		 * associations that is exiting PD (all of its notifications
+ 		 * are posted here).
+ 		 */
+-		if (!skb_queue_empty(&sp->pd_lobby) && asoc) {
+-			struct sk_buff *skb, *tmp;
+-			struct sctp_ulpevent *event;
+-
+-			sctp_skb_for_each(skb, &sp->pd_lobby, tmp) {
+-				event = sctp_skb2event(skb);
+-				if (event->asoc == asoc) {
+-					__skb_unlink(skb, &sp->pd_lobby);
+-					__skb_queue_tail(&sk->sk_receive_queue,
+-							 skb);
+-				}
+-			}
+-		}
++		if (asoc)
++			sctp_pd_lobby_flush(sk, asoc);
+ 	}
+ 
+ 	return 0;
+@@ -171,9 +182,18 @@ static void sctp_ulpq_set_pd(struct sctp_ulpq *ulpq)
+ /* Clear the pd_mode and restart any pending messages waiting for delivery. */
+ static int sctp_ulpq_clear_pd(struct sctp_ulpq *ulpq)
+ {
++	struct sctp_association *asoc = ulpq->asoc;
++	struct sock *sk = asoc->base.sk;
++	int ret;
++
+ 	ulpq->pd_mode = 0;
++
++	/* The lobby is already ordered and goes ahead of what the drain
++	 * delivers, which with fragment interleave on bypasses it.
++	 */
++	ret = sctp_pd_lobby_flush(sk, asoc);
+ 	sctp_ulpq_reasm_drain(ulpq);
+-	return sctp_clear_pd(ulpq->asoc->base.sk, ulpq->asoc);
++	return sctp_clear_pd(sk, asoc) | ret;
+ }
+ 
+ int sctp_ulpq_tail_event(struct sctp_ulpq *ulpq, struct sk_buff_head *skb_list)
+-- 
+2.47.3
+

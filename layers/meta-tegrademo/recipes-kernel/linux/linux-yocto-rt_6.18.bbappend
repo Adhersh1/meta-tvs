@@ -16,21 +16,25 @@ SRC_URI:append:tegra = " \
     file://0002-io_uring-don-t-trust-an-earlier-task_work-add-to-wak.patch \
     file://0003-io_uring-bound-the-number-of-released-rings-waiting-.patch \
     file://0004-io_uring-futex-return-a-wait-s-data-to-the-cache-whe.patch \
-    file://0009-r8169-re-enable-interrupt-source-RxOverflow.patch \
+    file://0009-r8169-clear-RxOverflow-before-unmasking-interrupts.patch \
     file://0010-net-run-the-NAPI-deferred-poll-timer-in-hard-IRQ-context.patch \
     file://0011-net-sched-boost-a-preempted-qdisc-owner-on-PREEMPT_RT.patch \
+    file://0027-sctp-abort-unordered-partial-delivery-when-its-messa.patch \
+    file://0028-sctp-fix-I-FORWARD-TSN-handling-of-fragments-on-othe.patch \
+    file://0029-sctp-report-the-partially-delivered-MID-in-PARTIAL_D.patch \
+    file://0030-sctp-do-not-free-a-new-asoc-peeled-off-while-sendmsg.patch \
+    file://0013-sctp-send-a-FORWARD-TSN-for-the-unsent-rest-of-an-ab.patch \
+    file://0022-sctp-restart-RTT-measurement-when-the-timed-chunk-is.patch \
+    file://0016-sctp-drop-late-fragments-of-skipped-messages.patch \
+    file://0019-sctp-deliver-the-lobby-first-when-partial-delivery-e.patch \
+    file://0017-sctp-only-abort-the-partial-delivery-a-FORWARD-TSN-s.patch \
+    file://0018-sctp-only-start-partial-delivery-when-the-message-ca.patch \
     file://0012-sctp-Track-runs-of-contiguous-fragments-in-reassembl.patch \
-    file://0013-sctp-Tell-the-peer-about-the-unsent-rest-of-an-aband.patch \
     file://0014-sctp-Limit-how-much-is-queued-below-a-socket.patch \
-    file://0015-sctp-Only-discard-the-skipped-messages-on-an-I-FORWA.patch \
-    file://0016-sctp-Drop-late-fragments-of-skipped-messages.patch \
-    file://0017-sctp-Only-abort-the-partial-delivery-a-FORWARD-TSN-s.patch \
-    file://0018-sctp-Only-start-partial-delivery-when-the-message-ca.patch \
-    file://0019-sctp-Deliver-the-lobby-first-when-partial-delivery-e.patch \
     file://0020-sctp-Hold-partial-delivery-pieces-until-there-s-pd_p.patch \
     file://0021-sctp-Build-large-messages-without-holding-the-socket.patch \
-    file://0022-sctp-Restart-RTT-measurement-when-the-timed-chunk-is.patch \
-    file://0023-sched-rt-Push-the-running-task-away-from-a-pinned-ta.patch \
+    file://0031-sched-rt-Allow-queued-stopper-targets-past-the-pushab.patch \
+    file://0032-sched-rt-Restore-pinned-candidates-for-PUSH_IPI-bala.patch \
     file://0024-PCI-dwc-Let-the-device-tree-pick-the-CPU-for-a-contr.patch \
     file://0025-media-uvcvideo-Copy-URB-data-on-the-stream-s-own-thr.patch \
     file://0026-media-uvcvideo-Allow-limiting-the-bandwidth-MJPEG-st.patch \

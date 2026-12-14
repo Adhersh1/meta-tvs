@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Josh Lafleur (Zipline)" <josh.lafleur@outlook.com>
+Date: Mon, 23 Nov 2026 11:21:43 -0800
+Subject: [PATCH] sched/rt: Allow queued stopper targets past the pushable-head
+ check
+
+Commit a7c81556ec4d ("sched: Fix migrate_disable() vs rt/dl
+balancing") added a stopper push when RT balancing cannot push a
+migrate-disabled task which moves the running task so the pinned
+task can run locally. The PUSH_IPI path can request the same fallback
+when it selects a pinned push candidate.
+
+Commit 690e47d1403e ("sched/rt: Fix race in push_rt_task") added a
+pushable-head check after find_lock_lowest_rq() drops and reacquires
+the source rq lock. That check protects ordinary pushes, but can
+reject a queued stopper target when another task remains ahead of it
+in the pushable list. The stopper then gives up without moving the
+task. Since we know in the stopper push case the rq is actively
+owning the last running task and the rq is push_busy, we can be
+confident that it will not be migrated between the push_rt_task()
+and subsequent stopper handler.
+
+Allow a queued stopper target that is still on the source rq to pass
+the head comparison. Keep the migration-disable and affinity checks,
+and retain the head comparison for ordinary pushes. This also makes
+the PUSH_IPI fallback usable when pinned candidates are selected by
+the following patch.
+
+Fixes: 690e47d1403e ("sched/rt: Fix race in push_rt_task")
+
+Upstream-Status: Submitted [lkml, https://lore.kernel.org/r/20261123-migrate-on-ipi-v1-1-eacfe7e4b808@outlook.com]
+
+---
+ kernel/sched/rt.c | 11 +++++++++--
+ 1 file changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index fc9737decfb7..cd14b4e92c17 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -1908,19 +1908,26 @@ static struct rq *find_lock_lowest_rq(struct task_struct *task, struct rq *rq)
+ 
+ 		/* if the prio of this runqueue changed, try again */
+ 		if (double_lock_balance(rq, lowest_rq)) {
++			bool stopper_push = rq->push_busy &&
++					    (rq->curr == rq->stop) &&
++					    (task_rq(task) == rq) &&
++					    task_on_rq_queued(task);
++
+ 			/*
+ 			 * We had to unlock the run queue. In
+ 			 * the mean time, task could have
+ 			 * migrated already or had its affinity changed,
+ 			 * therefore check if the task is still at the
+-			 * head of the pushable tasks list.
++			 * head of the pushable tasks list. A queued stopper
++			 * target need not be at the head of that list.
+ 			 * It is possible the task was scheduled, set
+ 			 * "migrate_disabled" and then got preempted, so we must
+ 			 * check the task migration disable flag here too.
+ 			 */
+ 			if (unlikely(is_migration_disabled(task) ||
+ 				     !cpumask_test_cpu(lowest_rq->cpu, &task->cpus_mask) ||
+-				     task != pick_next_pushable_task(rq))) {
++				     (task != pick_next_pushable_task(rq) &&
++				      !stopper_push))) {
+ 
+ 				double_unlock_balance(rq, lowest_rq);
+ 				lowest_rq = NULL;
+-- 
+2.47.3
+

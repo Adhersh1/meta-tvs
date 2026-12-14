@@ -1,6 +1,6 @@
-From c6d6956fa3258aaa1fa75d9aaf3ea6b8f33e39d0 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
-Date: Wed, 4 Nov 2026 07:48:34 -0800
+Date: Sat, 12 Dec 2026 00:25:26 -0800
 Subject: [PATCH] sctp: Build large messages without holding the socket lock
 
 sendmsg holds the socket lock while it splits a message into chunks, which
@@ -23,7 +23,9 @@ on an io_uring worker, a small send during a 1 MB send on the same socket
 went from a p50 of 560 us to 15 us on an Orin, and from 1220 us to 43 us on a
 Raspberry Pi 5.
 
-DRAFT: for testing.
+Ported to 6.12.121: stable's peeloff fix already holds the new association
+and checks it's still ours before freeing it; this keeps passing new so a
+just-created association still isn't built unlocked.
 
 Upstream-Status: Pending
 Assisted-by: LLM
@@ -32,7 +34,7 @@ Assisted-by: LLM
  1 file changed, 73 insertions(+), 4 deletions(-)
 
 diff --git a/net/sctp/socket.c b/net/sctp/socket.c
-index 01bb01a0d03b..be98f19290a1 100644
+index 77b24239a49b..92a7646a1d06 100644
 --- a/net/sctp/socket.c
 +++ b/net/sctp/socket.c
 @@ -1797,10 +1797,70 @@ static int sctp_sendmsg_check_stream(struct sctp_association *asoc,
@@ -134,15 +136,15 @@ index 01bb01a0d03b..be98f19290a1 100644
  			if (err < 0)
  				goto out_unlock;
  
-@@ -2044,7 +2113,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
+@@ -2049,7 +2118,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
  	sctp_sendmsg_update_sinfo(asoc, sinfo, &cmsgs);
  
  	/* Send msg to the asoc */
 -	err = sctp_sendmsg_to_asoc(asoc, msg, msg_len, transport, sinfo);
 +	err = sctp_sendmsg_to_asoc(asoc, msg, msg_len, transport, sinfo, new);
- 	if (err < 0 && err != -ESRCH && new)
- 		sctp_association_free(asoc);
- 
+ 	if (new) {
+ 		if (err < 0 && err != -ESRCH && asoc->base.sk == sk)
+ 			sctp_association_free(asoc);
 -- 
 2.47.3
 

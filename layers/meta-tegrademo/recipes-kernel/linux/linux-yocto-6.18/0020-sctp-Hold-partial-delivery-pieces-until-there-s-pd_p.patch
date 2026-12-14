@@ -1,4 +1,4 @@
-From ac4668c91fe58dcde0c8de74310457b2d2d095ce Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
 Date: Wed, 4 Nov 2026 02:01:17 -0800
 Subject: [PATCH] sctp: Hold partial delivery pieces until there's pd_point
@@ -28,10 +28,10 @@ Assisted-by: LLM
  3 files changed, 39 insertions(+), 6 deletions(-)
 
 diff --git a/include/net/sctp/ulpqueue.h b/include/net/sctp/ulpqueue.h
-index e1abed8..37344b5 100644
+index cc9d550509c4..2eef3a905ac5 100644
 --- a/include/net/sctp/ulpqueue.h
 +++ b/include/net/sctp/ulpqueue.h
-@@ -84,6 +84,9 @@ void sctp_ulpq_partial_delivery(struct sctp_ulpq *, gfp_t);
+@@ -86,6 +86,9 @@ void sctp_ulpq_partial_delivery(struct sctp_ulpq *, gfp_t);
  /* Abort the partial delivery. */
  void sctp_ulpq_abort_pd(struct sctp_ulpq *, gfp_t);
  
@@ -42,10 +42,10 @@ index e1abed8..37344b5 100644
  int sctp_clear_pd(struct sock *sk, struct sctp_association *asoc);
  
 diff --git a/net/sctp/stream_interleave.c b/net/sctp/stream_interleave.c
-index 385d0a3..2ee531a 100644
+index 49d5805e245e..91bb4235aa22 100644
 --- a/net/sctp/stream_interleave.c
 +++ b/net/sctp/stream_interleave.c
-@@ -238,6 +238,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
+@@ -243,6 +243,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
  	struct sk_buff *pos;
  	__u32 next_fsn = 0;
  	int is_last = 0;
@@ -53,7 +53,7 @@ index 385d0a3..2ee531a 100644
  
  	sin = sctp_stream_in(&ulpq->asoc->stream, event->stream);
  
-@@ -267,6 +268,8 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
+@@ -272,6 +273,8 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
  			} else {
  				goto out;
  			}
@@ -62,7 +62,7 @@ index 385d0a3..2ee531a 100644
  			break;
  		case SCTP_DATA_LAST_FRAG:
  			if (!first_frag) {
-@@ -288,7 +291,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
+@@ -293,7 +296,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial(
  	}
  
  out:
@@ -71,7 +71,7 @@ index 385d0a3..2ee531a 100644
  		return NULL;
  
  	retval = sctp_make_reassembled_event(ulpq->asoc->base.net, &ulpq->reasm,
-@@ -409,8 +412,7 @@ static struct sctp_ulpevent *sctp_intl_reasm(struct sctp_ulpq *ulpq,
+@@ -414,8 +417,7 @@ static struct sctp_ulpevent *sctp_intl_reasm(struct sctp_ulpq *ulpq,
  	sctp_intl_store_reasm(ulpq, event);
  
  	sin = sctp_stream_in(&ulpq->asoc->stream, event->stream);
@@ -81,7 +81,7 @@ index 385d0a3..2ee531a 100644
  		retval = sctp_intl_retrieve_partial(ulpq, event);
  
  	if (!retval)
-@@ -616,6 +618,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
+@@ -621,6 +623,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
  	struct sk_buff *pos;
  	__u32 next_fsn = 0;
  	int is_last = 0;
@@ -89,7 +89,7 @@ index 385d0a3..2ee531a 100644
  
  	sin = sctp_stream_in(&ulpq->asoc->stream, event->stream);
  
-@@ -648,6 +651,8 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
+@@ -653,6 +656,8 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
  			} else {
  				goto out;
  			}
@@ -98,7 +98,7 @@ index 385d0a3..2ee531a 100644
  			break;
  		case SCTP_DATA_LAST_FRAG:
  			if (!first_frag) {
-@@ -669,7 +674,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
+@@ -674,7 +679,7 @@ static struct sctp_ulpevent *sctp_intl_retrieve_partial_uo(
  	}
  
  out:
@@ -107,7 +107,7 @@ index 385d0a3..2ee531a 100644
  		return NULL;
  
  	retval = sctp_make_reassembled_event(ulpq->asoc->base.net,
-@@ -792,8 +797,7 @@ static struct sctp_ulpevent *sctp_intl_reasm_uo(struct sctp_ulpq *ulpq,
+@@ -797,8 +802,7 @@ static struct sctp_ulpevent *sctp_intl_reasm_uo(struct sctp_ulpq *ulpq,
  	sctp_intl_store_reasm_uo(ulpq, event);
  
  	sin = sctp_stream_in(&ulpq->asoc->stream, event->stream);
@@ -118,10 +118,10 @@ index 385d0a3..2ee531a 100644
  
  	if (!retval)
 diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
-index 9695d1d..7588ace 100644
+index c3be2a9468c4..3126797b9641 100644
 --- a/net/sctp/ulpqueue.c
 +++ b/net/sctp/ulpqueue.c
-@@ -766,6 +766,27 @@ sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ulpq, struct sk_buff *new)
+@@ -775,6 +775,27 @@ sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ulpq, struct sk_buff *new)
  	return retval;
  }
  
@@ -149,15 +149,15 @@ index 9695d1d..7588ace 100644
  /* Retrieve the next set of fragments of a partial message. */
  static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
  {
-@@ -774,6 +795,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
- 	__u32 ctsn, next_tsn;
+@@ -783,6 +804,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
+ 	__u32 ctsn, next_tsn, last_tsn;
  	int is_last;
  	struct sctp_ulpevent *retval;
 +	u32 len = 0;
  
  	/* The chunks are held in the reasm queue sorted by TSN.
  	 * Walk through the queue sequentially and look for the first
-@@ -807,6 +829,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
+@@ -816,6 +838,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
  				last_frag = pos;
  			} else
  				goto done;
@@ -165,14 +165,14 @@ index 9695d1d..7588ace 100644
  			break;
  		case SCTP_DATA_LAST_FRAG:
  			if (!first_frag)
-@@ -825,6 +848,9 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
+@@ -834,6 +857,9 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
  	 * further.
  	 */
  done:
 +	if (!is_last && sctp_ulpq_pd_hold(ulpq, len))
 +		return NULL;
 +
- 	sctp_ulpq_pd_track(ulpq, first_frag, last_frag);
+ 	last_tsn = sctp_skb2event(last_frag)->tsn;
  	retval = sctp_make_reassembled_event(ulpq->asoc->base.net, &ulpq->reasm,
  					     first_frag, last_frag);
 -- 

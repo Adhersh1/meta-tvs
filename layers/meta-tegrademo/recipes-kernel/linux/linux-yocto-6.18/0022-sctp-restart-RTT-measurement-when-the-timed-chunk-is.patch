@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Austin Schuh <austin.linux@gmail.com>
+Date: Mon, 9 Nov 2026 17:50:21 -0800
+Subject: [PATCH] sctp: restart RTT measurement when the timed chunk is
+ abandoned
+
+A transport times one DATA chunk at a time for RTT: rto_pending says a
+measurement is running and the chunk carries rtt_in_progress.  The
+measurement ends when that chunk is acked, or is cleared when the chunk is
+retransmitted.  If PR-SCTP abandons the chunk instead, neither happens:
+it's never acked, so rto_pending stays set and no later chunk is timed.
+
+RTT sampling from data then stops on that transport, so RTO stays where it
+was, including after a T3-rtx doubled it.  Heartbeats are deferred while
+data is flowing, so on a busy association nothing clears it.  RFC 9260
+6.3.1 C4 requires a new measurement each round trip while data is in
+flight.
+
+Clear the measurement wherever a timed chunk can be abandoned, the same
+way the retransmit path does.  Only a chunk's first transmission is
+timed, while it is on its transport's transmitted list.  It can leave
+that list abandoned in three places: when a SACK finds it expired
+(sctp_check_transmitted()), when T3-rtx or fast retransmit does
+(sctp_retransmit_mark()), and when it is pruned to make room in the
+send buffer (sctp_prsctp_prune_sent()).  __sctp_outq_flush_rtx() also
+abandons chunks, but only from the retransmit queue, and
+sctp_retransmit_mark() has already cleared the measurement for those.
+
+Found on an ARM64 board while testing an RTO.Min of 20 ms for our
+userspace SCTP message bridge application, with 1% loss added by netem
+and PR-SCTP messages sharing the association with a reliable stream.
+One run's worst message latency was 674 ms, with the RTO backed off
+from 20 ms to 640 ms by T3-rtx.  Traces showed RTT sampling stopping
+early on the association in 11 of 18 runs, and in none of 28 with this
+patch.
+
+The rtt_abandon cases added to sctp_ifwdtsn.sh later in this series
+reproduce this on an unmodified net/main.  After the timed chunk is
+abandoned, the link's round trip goes from 100 ms to 300 ms.  Without
+this patch, the smoothed RTT stays at 100 ms.  With it, it reaches about
+225 ms, in 10 of 10 runs each.  There is a case for each of the three
+places, and each fails with only its own call taken out.
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Cc: stable@vger.kernel.org
+Signed-off-by: Austin Schuh <austin.linux@gmail.com>
+
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-3-austin.linux@gmail.com]
+
+---
+ net/sctp/outqueue.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/net/sctp/outqueue.c b/net/sctp/outqueue.c
+index 6a796c041435..cecf1e042216 100644
+--- a/net/sctp/outqueue.c
++++ b/net/sctp/outqueue.c
+@@ -372,6 +372,16 @@ static void sctp_outq_abandon_unsent(struct sctp_outq *q,
+ 	q->sched->sched_all(stream);
+ }
+ 
++/* An abandoned chunk never gets acked, so it can't finish an RTT measurement. */
++static void sctp_chunk_stop_rtt(struct sctp_chunk *chunk)
++{
++	if (chunk->rtt_in_progress) {
++		chunk->rtt_in_progress = 0;
++		if (chunk->transport)
++			chunk->transport->rto_pending = 0;
++	}
++}
++
+ static int sctp_prsctp_prune_sent(struct sctp_association *asoc,
+ 				  struct sctp_sndrcvinfo *sinfo,
+ 				  struct list_head *queue, int msg_len)
+@@ -387,6 +397,7 @@ static int sctp_prsctp_prune_sent(struct sctp_association *asoc,
+ 			continue;
+ 
+ 		chk->msg->abandoned = 1;
++		sctp_chunk_stop_rtt(chk);
+ 		list_del_init(&chk->transmitted_list);
+ 		sctp_insert_list(&asoc->outqueue.abandoned,
+ 				 &chk->transmitted_list);
+@@ -494,6 +505,7 @@ void sctp_retransmit_mark(struct sctp_outq *q,
+ 
+ 		/* If the chunk is abandoned, move it to abandoned list. */
+ 		if (sctp_chunk_abandoned(chunk)) {
++			sctp_chunk_stop_rtt(chunk);
+ 			list_del_init(lchunk);
+ 			sctp_insert_list(&q->abandoned, lchunk);
+ 
+@@ -1494,6 +1506,7 @@ static void sctp_check_transmitted(struct sctp_outq *q,
+ 				    transmitted_list);
+ 
+ 		if (sctp_chunk_abandoned(tchunk)) {
++			sctp_chunk_stop_rtt(tchunk);
+ 			/* Move the chunk to abandoned list. */
+ 			sctp_insert_list(&q->abandoned, lchunk);
+ 			sctp_outq_abandon_unsent(q, tchunk->msg);
+-- 
+2.47.3
+

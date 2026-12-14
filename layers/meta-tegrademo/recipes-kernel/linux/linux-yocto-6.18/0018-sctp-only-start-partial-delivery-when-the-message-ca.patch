@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Austin Schuh <austin.linux@gmail.com>
+Date: Sat, 12 Dec 2026 02:03:35 -0800
+Subject: [PATCH] sctp: only start partial delivery when the message can finish
+
+With SCTP_PARTIAL_DELIVERY_POINT set, the reassembly code starts partial
+delivery of the message at the head of the reassembly queue as soon as
+enough of it is contiguous, whatever is missing before it.  Two things go
+wrong when there is a gap below it.
+
+Partial chunks skip sctp_ulpq_order(), so an ordered message is handed
+over ahead of a lower SSN on its stream, which RFC 9260, Section 6.6
+forbids.  The message with the lower SSN then waits behind it in the
+lobby or the lineup.
+
+Partial delivery also might not finish.  It only continues when a
+fragment arrives at or below the cumulative TSN.  A message without
+fragments that fills the gap doesn't look at the reassembly queue, so the
+fragments already there wait for an unrelated fragment to arrive.  If the
+gap was a fragmented message it can't complete during partial delivery,
+and partial delivery can't get past it at the head of the queue, so that
+stream stops.
+
+Start partial delivery only if the first TSN is at or below the
+cumulative TSN, as sctp_ulpq_partial_delivery() already requires, and an
+ordered message is the next on its stream.  The next fragment starts it
+once that's true.  If no more can be accepted, because the window is
+full, the existing call to sctp_ulpq_partial_delivery() on the receive
+path starts it instead.
+
+I-DATA isn't affected: it only starts partial delivery for the next MID.
+
+Found with a stress test program we wrote while working on our userspace
+SCTP message bridge application.  It sends large ordered messages over a
+link with loss and reordering added by netem to a receiver with
+SCTP_PARTIAL_DELIVERY_POINT set.  On an ARM64 board running 6.18.39-rt,
+with SCTP unmodified, it reported messages delivered out of order on
+ordered streams.  Every misorder it captured was a short single-chunk
+message delivered after a later message on the same stream, one to nine
+SSNs ahead, which is what this partial delivery start does.
+
+The pd_* cases of sctp_inject.sh, added later in this series, reproduce
+this on net/main.  Without this patch, messages are delivered ahead of
+their SSN, or a stream stalls.  With it, all seven cases pass.
+
+Fixes: d49d91d79a8d ("[SCTP]: Implement SCTP_PARTIAL_DELIVERY_POINT option.")
+Cc: stable@vger.kernel.org
+Signed-off-by: Austin Schuh <austin.linux@gmail.com>
+
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-7-austin.linux@gmail.com]
+
+---
+ net/sctp/ulpqueue.c | 30 +++++++++++++++++++++---------
+ 1 file changed, 21 insertions(+), 9 deletions(-)
+
+diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
+index f2418778984c..710d4cedafda 100644
+--- a/net/sctp/ulpqueue.c
++++ b/net/sctp/ulpqueue.c
+@@ -417,6 +417,22 @@ struct sctp_ulpevent *sctp_make_reassembled_event(struct net *net,
+ }
+ 
+ 
++/* Partial delivery bypasses sctp_ulpq_order(), so an ordered message has to
++ * be next on its stream.  Nothing may be missing below it either, or partial
++ * delivery might never continue.
++ */
++static bool sctp_ulpq_pd_can_start(struct sctp_ulpq *ulpq, struct sk_buff *first)
++{
++	struct sctp_association *asoc = ulpq->asoc;
++	struct sctp_ulpevent *event = sctp_skb2event(first);
++
++	if (!TSN_lte(event->tsn, sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map)))
++		return false;
++
++	return (event->msg_flags & SCTP_DATA_UNORDERED) ||
++	       event->ssn == sctp_ssn_peek(&asoc->stream, in, event->stream);
++}
++
+ /* Helper function to check if an incoming chunk has filled up the last
+  * missing fragment in a SCTP datagram and return the corresponding event.
+  */
+@@ -507,6 +523,9 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ul
+ 		    atomic_read(&sctp_sk(asoc->base.sk)->pd_mode))
+ 			goto done;
+ 
++		if (!sctp_ulpq_pd_can_start(ulpq, pd_first))
++			goto done;
++
+ 		cevent = sctp_skb2event(pd_first);
+ 		pd_point = sctp_sk(asoc->base.sk)->pd_point;
+ 		if (pd_point && pd_point <= pd_len) {
+@@ -1069,7 +1088,6 @@ void sctp_ulpq_partial_delivery(struct sctp_ulpq *ulpq,
+ 	struct sctp_ulpevent *event;
+ 	struct sctp_association *asoc;
+ 	struct sctp_sock *sp;
+-	__u32 ctsn;
+ 	struct sk_buff *skb;
+ 
+ 	asoc = ulpq->asoc;
+@@ -1081,15 +1099,9 @@ void sctp_ulpq_partial_delivery(struct sctp_ulpq *ulpq,
+ 	if (ulpq->pd_mode)
+ 		return;
+ 
+-	/* Data must be at or below the Cumulative TSN ACK Point to
+-	 * start partial delivery.
+-	 */
+ 	skb = skb_peek(&asoc->ulpq.reasm);
+-	if (skb != NULL) {
+-		ctsn = sctp_skb2event(skb)->tsn;
+-		if (!TSN_lte(ctsn, sctp_tsnmap_get_ctsn(&asoc->peer.tsn_map)))
+-			return;
+-	}
++	if (skb && !sctp_ulpq_pd_can_start(ulpq, skb))
++		return;
+ 
+ 	/* If the user enabled fragment interleave socket option,
+ 	 * multiple associations can enter partial delivery.
+-- 
+2.47.3
+

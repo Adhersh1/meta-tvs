@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Josh Lafleur (Zipline)" <josh.lafleur@outlook.com>
+Date: Mon, 23 Nov 2026 11:21:44 -0800
+Subject: [PATCH] sched/rt: Restore pinned candidates for PUSH_IPI balancing
+
+Commit a7c81556ec4d ("sched: Fix migrate_disable() vs rt/dl
+balancing") added a PUSH_IPI fallback for a migrate-disabled RT
+candidate. It runs the stopper to move the running task so that the
+pinned task can run on its current CPU.
+
+Commit dae5c0292080 ("sched/rt,dl: Skip migrate-disabled tasks when
+picking a push candidate") made the RT picker skip pinned candidates.
+This avoids futile ordinary pushes, but also prevents the push-IPI
+path from reaching that fallback.
+
+Select migrate-disabled candidates on the PUSH_IPI path, while
+continuing to skip them on ordinary pushes. An ordinary push can
+therefore still reach a movable task behind a pinned one. Use the
+same selection mode when retrying after a failed destination search;
+the head recheck for ordinary candidates continues to skip pinned
+tasks.
+
+The preceding patch allows the stopper target to pass the head
+recheck after the source rq lock is reacquired.
+
+Fixes: dae5c0292080 ("sched/rt,dl: Skip migrate-disabled tasks when picking a push candidate")
+
+Upstream-Status: Submitted [lkml, https://lore.kernel.org/r/20261123-migrate-on-ipi-v1-2-eacfe7e4b808@outlook.com]
+
+---
+ kernel/sched/rt.c | 13 +++++++------
+ 1 file changed, 7 insertions(+), 6 deletions(-)
+
+diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
+index cd14b4e92c17..b6558e43da88 100644
+--- a/kernel/sched/rt.c
++++ b/kernel/sched/rt.c
+@@ -1851,7 +1851,7 @@ static int find_lowest_rq(struct task_struct *task)
+ 	return -1;
+ }
+ 
+-static struct task_struct *pick_next_pushable_task(struct rq *rq)
++static struct task_struct *pick_next_pushable_task(struct rq *rq, bool pull)
+ {
+ 	struct plist_head *head = &rq->rt.pushable_tasks;
+ 	struct task_struct *i, *p = NULL;
+@@ -1860,8 +1860,9 @@ static struct task_struct *pick_next_pushable_task(struct rq *rq)
+ 		return NULL;
+ 
+ 	plist_for_each_entry(i, head, pushable_tasks) {
+-		/* skip tasks that cannot be migrated */
+-		if (!task_on_cpu(rq, i) && !is_migration_disabled(i)) {
++		/* Only the push-IPI path can push the current task instead. */
++		if (!task_on_cpu(rq, i) &&
++		    (pull || !is_migration_disabled(i))) {
+ 			p = i;
+ 			break;
+ 		}
+@@ -1926,7 +1927,7 @@ static struct rq *find_lock_lowest_rq(struct task_struct *task, struct rq *rq)
+ 			 */
+ 			if (unlikely(is_migration_disabled(task) ||
+ 				     !cpumask_test_cpu(lowest_rq->cpu, &task->cpus_mask) ||
+-				     (task != pick_next_pushable_task(rq) &&
++				     (task != pick_next_pushable_task(rq, false) &&
+ 				      !stopper_push))) {
+ 
+ 				double_unlock_balance(rq, lowest_rq);
+@@ -1961,7 +1962,7 @@ static int push_rt_task(struct rq *rq, bool pull)
+ 	if (!rq->rt.overloaded)
+ 		return 0;
+ 
+-	next_task = pick_next_pushable_task(rq);
++	next_task = pick_next_pushable_task(rq, pull);
+ 	if (!next_task)
+ 		return 0;
+ 
+@@ -2036,7 +2037,7 @@ static int push_rt_task(struct rq *rq, bool pull)
+ 		 * run-queue and is also still the next task eligible for
+ 		 * pushing.
+ 		 */
+-		task = pick_next_pushable_task(rq);
++		task = pick_next_pushable_task(rq, pull);
+ 		if (task == next_task) {
+ 			/*
+ 			 * The task hasn't migrated, and is still the next
+-- 
+2.47.3
+
