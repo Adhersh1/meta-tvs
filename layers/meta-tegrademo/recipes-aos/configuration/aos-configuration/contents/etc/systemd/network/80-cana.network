@@ -7,4 +7,6 @@ RestartSec=1000ms
 BusErrorReporting=yes
 
 [Link]
+# Nothing uses the CAN bus, so leave it down.  "ip link set cana up" still works.
+ActivationPolicy=down
 RequiredForOnline=no
