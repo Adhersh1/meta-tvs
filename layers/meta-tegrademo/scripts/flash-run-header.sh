@@ -48,10 +48,13 @@ recovery_devices() {
     done
 }
 
+# initrd-flash works without bmaptool, but then writes the root filesystem
+# image's holes too: all 64 GiB of it over USB, without saying so.
 check_tools() {
     local missing=() tool
     for tool in zstd:zstd tar:tar sha256sum:coreutils python3:python3 \
                 udisksctl:udisks2 partprobe:parted sgdisk:gdisk \
+                bmaptool:bmap-tools \
                 blockdev:util-linux udevadm:udev; do
         command -v "${tool%%:*}" >/dev/null || missing+=("${tool#*:}")
     done
