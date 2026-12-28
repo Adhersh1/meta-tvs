@@ -123,6 +123,9 @@ graphics engine powered between frames: with power gating on, it powered down
 between 60 Hz camera frames and every frame paid about 0.4 ms to wake it, more
 than the AprilTag detector's GPU work.  Leaving it powered costs about 0.15 W.
 
+`nvfancontrol` runs the fan with NVIDIA's `cool` profile rather than the default
+`quiet` one, which lets the GPU throttle before it runs the fan at full speed.
+
 ## Measuring
 
 The image has `rt-tests` (`cyclictest`), `stress-ng`, `perf`, `bpftrace` (with
