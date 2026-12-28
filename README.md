@@ -108,6 +108,9 @@ tar --zstd -xvf <flash_package>
 
 Note: The flashing host needs `parted` and `udisks2` installed. Without them the
 flash stops at `partprobe` after the orin has shown up as a USB disk.
+It also needs `bmap-tools`. Without it the flash still works, but writes all
+64 GiB of the root filesystem image over USB instead of just the data in it,
+which takes much longer.
 
 Troubleshooting: If the flash fails at step 4 with
 
