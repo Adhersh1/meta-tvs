@@ -66,7 +66,7 @@ Link: https://patch.msgid.link/20261126083755.1530514-1-jure.rebernik@luxonis.co
 Signed-off-by: Paolo Abeni <pabeni@redhat.com>
 (cherry picked from commit 9d71a9bfd9cb92614d171af1b95b83db6a5d1d25)
 
-Upstream-Status: Backport [mainline 9d71a9bfd9cb, v7.4-rc6; not in 6.18.y as of 6.18.67]
+Upstream-Status: Backport [mainline 9d71a9bfd9cb, 6.18.y 8a27003ad81d; not in 6.18.67]
 
 ---
  drivers/net/ethernet/realtek/r8169_main.c | 13 +++++++++++--
@@ -96,6 +96,3 @@ index 43a786ccf890..6fdf285709fc 100644
  
  	return work_done;
  }
--- 
-2.47.3
-

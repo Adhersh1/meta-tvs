@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
-Date: Sat, 12 Dec 2026 02:03:23 -0800
+Date: Sun, 20 Dec 2026 11:43:57 -0800
 Subject: [PATCH] sctp: only abort the partial delivery a FORWARD TSN skips
 
 sctp_report_fwdtsn() aborts partial delivery unconditionally, even when
@@ -9,17 +9,35 @@ earlier one, as a retransmitted FORWARD TSN often is.  The application
 loses a reliable message, the rest of its fragments are stranded in the
 reassembly queue, and the stream stalls until the association dies.
 
-Track which message partial delivery is on and the TSN of the last
-fragment handed over, and abort only if the FORWARD TSN skips that
-message.  The new cumulative TSN only moves over TSNs the sender
-abandoned, so the message is skipped if it reaches that fragment.  It
-may stop there: a sender without "sctp: send a FORWARD TSN for the
-unsent rest of an abandoned message" frees the rest without TSNs.  A
-FORWARD TSN about an earlier message stays below it, as a sender
-assigns the fragments of a message TSNs in sequence (RFC 9260, Section
-6.9).  An ordered message can also be skipped by name while the rest of
-it is above the new cumulative TSN.  An unordered message can only be
+Track which message partial delivery is on and the TSN of its first
+fragment, and abort only if the FORWARD TSN skips that message.  The new
+cumulative TSN only moves over TSNs that were acked or abandoned, and a
+sender assigns the fragments of a message TSNs in sequence (RFC 9260,
+Section 6.9), so the message is skipped if the cumulative TSN reaches
+its first fragment.  It may stop anywhere in the message: a sender
+without "sctp: send a FORWARD TSN for the unsent rest of an abandoned
+message" frees the rest without TSNs.  A FORWARD TSN about an earlier
+message stays below it.  An ordered message named by a FORWARD TSN is
+skipped too, also if the cumulative TSN doesn't reach it, which only a
+peer that breaks RFC 3758 sends.  An unordered message can only be
 skipped by TSN.
+
+Partial delivery can now go on while sctp_ulpq_skip() releases messages
+from the ordering lobby.  A whole message reassembled from fragments
+keeps the flags of its first fragment, so sctp_ulpq_tail_event() would
+put it on the receive queue as the end of the message in partial
+delivery.  Send it to the partial delivery lobby, like a message that
+wasn't fragmented.
+
+This needs "sctp: only start partial delivery when the message can
+finish", earlier in this series, and should be backported with it.
+Without it, partial delivery can start on a message above the
+cumulative TSN.  A FORWARD TSN for the messages below it then moves the
+cumulative TSN past the fragments already queued, and the partial
+delivery this keeps doesn't continue until more fragmented data arrives.
+It also needs "sctp: end partial delivery when the association
+restarts": until then, a FORWARD TSN is what ends a partial delivery
+that a restart leaves behind.
 
 Found with a stress test program we wrote while working on our userspace
 SCTP message bridge application.  It sends large messages, some with
@@ -36,34 +54,38 @@ delivery is aborted and the rest of the message is never delivered.
 With it, the case passes.  The fwdtsn_skips_unordered_pd and
 fwdtsn_skips_ordered_pd cases check that a partial delivery the
 FORWARD TSN does skip is still aborted, and only once.
-fwdtsn_reaches_unordered_pd checks the same for a FORWARD TSN that stops
-at the last fragment handed over, and fwdtsn_names_ordered_pd for one
-that names the message but stops below that fragment.
+fwdtsn_reaches_unordered_pd and fwdtsn_reaches_pd_start check the same
+for a FORWARD TSN that stops at a fragment handed over, the last or the
+first, fwdtsn_names_ordered_pd for one that names the message and stops
+at its first fragment, and fwdtsn_names_pd_only for one that only names
+it.  pd_lobby_reaped checks that a message the FORWARD TSN releases on
+another stream waits for the partial delivery to end.
 
 Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
 Cc: stable@vger.kernel.org
+Tested-by: Minghui Zhang <zhangminghui01@kylinos.cn>
 Signed-off-by: Austin Schuh <austin.linux@gmail.com>
 
-Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-6-austin.linux@gmail.com]
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261226231437.304988-8-austin.linux@gmail.com (v3); this is the version for v4]
 
 ---
  include/net/sctp/ulpqueue.h  |  7 +++++++
- net/sctp/stream_interleave.c |  9 +++++++--
- net/sctp/ulpqueue.c          | 31 ++++++++++++++++++++++++++++---
- 3 files changed, 42 insertions(+), 5 deletions(-)
+ net/sctp/stream_interleave.c | 10 ++++++++--
+ net/sctp/ulpqueue.c          | 35 ++++++++++++++++++++++++++++++++---
+ 3 files changed, 47 insertions(+), 5 deletions(-)
 
 diff --git a/include/net/sctp/ulpqueue.h b/include/net/sctp/ulpqueue.h
-index 60f6641290c3..55ac6873fbd9 100644
+index d0ea6e4a713d..fc3eccfe30d7 100644
 --- a/include/net/sctp/ulpqueue.h
 +++ b/include/net/sctp/ulpqueue.h
 @@ -28,6 +28,13 @@
  /* A structure to carry information to the ULP (e.g. Sockets API) */
  struct sctp_ulpq {
  	char pd_mode;
-+	/* The message in partial delivery, and the TSN of the last fragment
-+	 * handed over.
++	/* The message in partial delivery, and the TSN of its first
++	 * fragment.
 +	 */
-+	__u32 pd_last_tsn;
++	__u32 pd_first_tsn;
 +	__u16 pd_sid;
 +	__u16 pd_ssn;
 +	bool pd_unordered;
@@ -71,38 +93,39 @@ index 60f6641290c3..55ac6873fbd9 100644
  	struct sk_buff_head reasm;
  	struct sk_buff_head reasm_uo;
 diff --git a/net/sctp/stream_interleave.c b/net/sctp/stream_interleave.c
-index 190615f76674..49d5805e245e 100644
+index 5206656a62b8..b5bbcd5a766b 100644
 --- a/net/sctp/stream_interleave.c
 +++ b/net/sctp/stream_interleave.c
-@@ -1257,8 +1257,13 @@ static void sctp_report_fwdtsn(struct sctp_ulpq *ulpq, __u32 ftsn)
+@@ -1258,8 +1258,14 @@ static void sctp_report_fwdtsn(struct sctp_ulpq *ulpq, __u32 ftsn)
  	sctp_tsnmap_skip(&ulpq->asoc->peer.tsn_map, ftsn);
  	/* purge the fragmentation queue */
  	sctp_ulpq_reasm_flushtsn(ulpq, ftsn);
 -	/* Abort any in progress partial delivery. */
 -	sctp_ulpq_abort_pd(ulpq, GFP_ATOMIC);
 +	/* Only if this skips the message in partial delivery.  ftsn only
-+	 * moves over abandoned TSNs, so reaching a fragment handed over is
++	 * moves over TSNs that were acked or abandoned, and the fragments
++	 * of a message have consecutive TSNs, so reaching its first one is
 +	 * enough: a sender may have freed the rest without TSNs.
 +	 * sctp_ulpq_skip() catches the message being named past ftsn.
 +	 */
-+	if (TSN_lte(ulpq->pd_last_tsn, ftsn))
++	if (TSN_lte(ulpq->pd_first_tsn, ftsn))
 +		sctp_ulpq_abort_pd(ulpq, GFP_ATOMIC);
  }
  
  static void sctp_intl_reasm_flush_mid(struct sk_buff_head *reasm, __u16 sid,
 diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
-index 19f9d615237e..f2418778984c 100644
+index c1408f573236..a67301ef96d0 100644
 --- a/net/sctp/ulpqueue.c
 +++ b/net/sctp/ulpqueue.c
 @@ -179,6 +179,16 @@ static void sctp_ulpq_set_pd(struct sctp_ulpq *ulpq)
  	ulpq->pd_mode = 1;
  }
  
-+/* Remember which message @event handed over fragments of, up to @last_tsn. */
++/* Remember which message @event, the start of a partial delivery, is from. */
 +static void sctp_ulpq_pd_track(struct sctp_ulpq *ulpq,
-+			       struct sctp_ulpevent *event, __u32 last_tsn)
++			       struct sctp_ulpevent *event)
 +{
-+	ulpq->pd_last_tsn = last_tsn;
++	ulpq->pd_first_tsn = event->tsn;
 +	ulpq->pd_sid = event->stream;
 +	ulpq->pd_ssn = event->ssn;
 +	ulpq->pd_unordered = !!(event->msg_flags & SCTP_DATA_UNORDERED);
@@ -111,68 +134,58 @@ index 19f9d615237e..f2418778984c 100644
  /* Clear the pd_mode and restart any pending messages waiting for delivery. */
  static int sctp_ulpq_clear_pd(struct sctp_ulpq *ulpq)
  {
-@@ -500,11 +510,15 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ul
- 		cevent = sctp_skb2event(pd_first);
- 		pd_point = sctp_sk(asoc->base.sk)->pd_point;
- 		if (pd_point && pd_point <= pd_len) {
-+			__u32 last_tsn = sctp_skb2event(pd_last)->tsn;
+@@ -196,6 +206,17 @@ static int sctp_ulpq_clear_pd(struct sctp_ulpq *ulpq)
+ 	return sctp_clear_pd(sk, asoc) | ret;
+ }
+ 
++/* A whole message: not fragmented, or reassembled from all its fragments,
++ * which keeps the flags of the first one.
++ */
++static bool sctp_ulpevent_is_whole(const struct sctp_ulpevent *event)
++{
++	__u16 frag = event->msg_flags & SCTP_DATA_FRAG_MASK;
 +
++	return frag == SCTP_DATA_NOT_FRAG ||
++	       (frag == SCTP_DATA_FIRST_FRAG && event->msg_flags & MSG_EOR);
++}
++
+ int sctp_ulpq_tail_event(struct sctp_ulpq *ulpq, struct sk_buff_head *skb_list)
+ {
+ 	struct sock *sk = ulpq->asoc->base.sk;
+@@ -239,8 +260,7 @@ int sctp_ulpq_tail_event(struct sctp_ulpq *ulpq, struct sk_buff_head *skb_list)
+ 			 * because we don't truly support stream interleaving.
+ 			 */
+ 			if ((event->msg_flags & MSG_NOTIFICATION) ||
+-			    (SCTP_DATA_NOT_FRAG ==
+-				    (event->msg_flags & SCTP_DATA_FRAG_MASK)))
++			    sctp_ulpevent_is_whole(event))
+ 				queue = &sp->pd_lobby;
+ 			else {
+ 				clear_pd = event->msg_flags & MSG_EOR;
+@@ -522,8 +542,10 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ul
  			retval = sctp_make_reassembled_event(asoc->base.net,
  							     &ulpq->reasm,
  							     pd_first, pd_last);
 -			if (retval)
 +			if (retval) {
-+				sctp_ulpq_pd_track(ulpq, retval, last_tsn);
++				sctp_ulpq_pd_track(ulpq, retval);
  				sctp_ulpq_set_pd(ulpq);
 +			}
  		}
  	}
  done:
-@@ -522,7 +536,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
- {
- 	struct sk_buff *pos, *last_frag, *first_frag;
- 	struct sctp_ulpevent *cevent;
--	__u32 ctsn, next_tsn;
-+	__u32 ctsn, next_tsn, last_tsn;
- 	int is_last;
- 	struct sctp_ulpevent *retval;
- 
-@@ -576,8 +590,11 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
- 	 * further.
- 	 */
+@@ -698,6 +720,8 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_first(struct sctp_ulpq *ulpq)
  done:
-+	last_tsn = sctp_skb2event(last_frag)->tsn;
  	retval = sctp_make_reassembled_event(ulpq->asoc->base.net, &ulpq->reasm,
  					     first_frag, last_frag);
 +	if (retval)
-+		sctp_ulpq_pd_track(ulpq, retval, last_tsn);
- 	if (retval && is_last)
- 		retval->msg_flags |= MSG_EOR;
- 
-@@ -622,7 +639,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_first(struct sctp_ulpq *ulpq)
- {
- 	struct sk_buff *pos, *last_frag, *first_frag;
- 	struct sctp_ulpevent *cevent;
--	__u32 ctsn, next_tsn;
-+	__u32 ctsn, next_tsn, last_tsn;
- 	struct sctp_ulpevent *retval;
- 
- 	/* The chunks are held in the reasm queue sorted by TSN.
-@@ -677,8 +694,11 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_first(struct sctp_ulpq *ulpq)
- 	 * further.
- 	 */
- done:
-+	last_tsn = sctp_skb2event(last_frag)->tsn;
- 	retval = sctp_make_reassembled_event(ulpq->asoc->base.net, &ulpq->reasm,
- 					     first_frag, last_frag);
-+	if (retval)
-+		sctp_ulpq_pd_track(ulpq, retval, last_tsn);
++		sctp_ulpq_pd_track(ulpq, retval);
  	return retval;
  }
  
-@@ -966,6 +986,11 @@ void sctp_ulpq_skip(struct sctp_ulpq *ulpq, __u16 sid, __u16 ssn)
+@@ -1012,6 +1036,11 @@ bool sctp_ulpq_skip(struct sctp_ulpq *ulpq, __u16 sid, __u16 ssn)
  	if (SSN_lt(ssn, sctp_ssn_peek(stream, in, sid)))
- 		return;
+ 		return false;
  
 +	/* Its next fragment may be above the ftsn, see sctp_report_fwdtsn(). */
 +	if (ulpq->pd_mode && !ulpq->pd_unordered && ulpq->pd_sid == sid &&
@@ -182,6 +195,3 @@ index 19f9d615237e..f2418778984c 100644
  	/* Mark that we are no longer expecting this SSN or lower. */
  	sctp_ssn_skip(stream, in, sid, ssn);
  	sctp_stream_in(stream, sid)->skip_mid = ssn;
--- 
-2.47.3
-

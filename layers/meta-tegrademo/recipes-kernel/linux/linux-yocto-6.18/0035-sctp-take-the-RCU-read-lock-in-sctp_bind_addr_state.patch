@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Austin Schuh <austin.linux@gmail.com>
+Date: Sat, 26 Dec 2026 15:28:32 -0800
+Subject: [PATCH] sctp: take the RCU read lock in sctp_bind_addr_state()
+
+With CONFIG_PROVE_RCU_LIST, an ABORT that arrives while the application
+is using the socket can trigger this warning:
+
+  WARNING: suspicious RCU usage
+  net/sctp/bind_addr.c:419 RCU-list traversed in non-reader section!!
+  1 lock held:
+   #0: (sk_lock-AF_INET){+.+.}-{0:0}, at: sctp_setsockopt
+  Call Trace:
+   sctp_bind_addr_state
+   sctp_sf_do_9_1_abort
+   sctp_do_sm
+   sctp_assoc_bh_rcv
+   sctp_backlog_rcv
+   __release_sock
+   release_sock
+   sctp_setsockopt
+
+sctp_bind_addr_state() used to take the RCU read lock itself.  That was
+removed because its callers were thought to always hold it, as the
+packet receive path does.  But if the application owns the socket when a
+packet arrives, the packet goes on the socket backlog.  release_sock()
+processes it later, without the RCU read lock.
+
+We found no way for this to cause more than the warning.  The backlog
+runs with the socket lock held, and addresses are only removed from an
+association's list under that lock.
+
+Take the RCU read lock in sctp_bind_addr_state() again, as
+sctp_bind_addr_match() and sctp_bind_addr_conflict() do.
+
+Found by the tests of our userspace SCTP message bridge application, on
+a kernel with lockdep.  A small program that aborts associations while
+other threads call setsockopt() on them triggers the warning on net/main
+in every 20-second run, and in none with this patch.
+
+Fixes: 3cab2afb149c ("sctp: remove rcu_read_lock from sctp_bind_addr_state")
+Signed-off-by: Austin Schuh <austin.linux@gmail.com>
+
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261226235438.466890-1-austin.linux@gmail.com]
+
+---
+ net/sctp/bind_addr.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/net/sctp/bind_addr.c b/net/sctp/bind_addr.c
+index 0947b276d1e0..cdb6f9efac42 100644
+--- a/net/sctp/bind_addr.c
++++ b/net/sctp/bind_addr.c
+@@ -411,19 +411,24 @@ int sctp_bind_addr_state(const struct sctp_bind_addr *bp,
+ {
+ 	struct sctp_sockaddr_entry *laddr;
+ 	struct sctp_af *af;
++	int state = -1;
+ 
+ 	af = sctp_get_af_specific(addr->sa.sa_family);
+ 	if (unlikely(!af))
+-		return -1;
++		return state;
+ 
++	rcu_read_lock();
+ 	list_for_each_entry_rcu(laddr, &bp->address_list, list) {
+ 		if (!laddr->valid)
+ 			continue;
+-		if (af->cmp_addr(&laddr->a, addr))
+-			return laddr->state;
++		if (af->cmp_addr(&laddr->a, addr)) {
++			state = laddr->state;
++			break;
++		}
+ 	}
++	rcu_read_unlock();
+ 
+-	return -1;
++	return state;
+ }
+ 
+ /* Find the first address in the bind address list that is not present in

@@ -1,4 +1,4 @@
-From 9500d6f0134930674e8903e4a867cb03993d0048 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
 Date: Fri, 30 Oct 2026 11:09:10 -0700
 Subject: [PATCH] net: sched: Boost a preempted qdisc owner on PREEMPT_RT
@@ -37,10 +37,10 @@ Assisted-by: LLM
  2 files changed, 27 insertions(+), 4 deletions(-)
 
 diff --git a/include/net/sch_generic.h b/include/net/sch_generic.h
-index 059eb6c..a186243 100644
+index 7d62fde583bd..07b128829197 100644
 --- a/include/net/sch_generic.h
 +++ b/include/net/sch_generic.h
-@@ -194,6 +194,17 @@ static inline bool qdisc_is_empty(const struct Qdisc *qdisc)
+@@ -195,6 +195,17 @@ static inline bool qdisc_is_empty(const struct Qdisc *qdisc)
  static inline bool qdisc_run_begin(struct Qdisc *qdisc)
  {
  	if (qdisc->flags & TCQ_F_NOLOCK) {
@@ -59,10 +59,10 @@ index 059eb6c..a186243 100644
  			return true;
  
 diff --git a/net/core/dev.c b/net/core/dev.c
-index 5853aad..7a9e2e6 100644
+index c42e354ccdec..23cdafefefc0 100644
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
-@@ -4210,7 +4210,9 @@ no_lock_out:
+@@ -4276,7 +4276,9 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
  	 * On PREEMPT_RT it is possible to preempt the qdisc owner during xmit
  	 * and then other tasks will only enqueue packets. The packets will be
  	 * sent after the qdisc owner is scheduled again. To prevent this
@@ -73,7 +73,7 @@ index 5853aad..7a9e2e6 100644
  	 */
  	contended = qdisc_is_running(q) || IS_ENABLED(CONFIG_PREEMPT_RT);
  	if (unlikely(contended))
-@@ -4231,7 +4233,8 @@ no_lock_out:
+@@ -4297,7 +4299,8 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
  		qdisc_bstats_update(q, skb);
  
  		if (sch_direct_xmit(skb, q, dev, txq, root_lock, true)) {
@@ -83,7 +83,7 @@ index 5853aad..7a9e2e6 100644
  				spin_unlock(&q->busylock);
  				contended = false;
  			}
-@@ -4245,7 +4248,8 @@ no_lock_out:
+@@ -4311,7 +4314,8 @@ static inline int __dev_xmit_skb(struct sk_buff *skb, struct Qdisc *q,
  		rc = dev_qdisc_enqueue(skb, q, &to_free, txq);
  		WRITE_ONCE(q->owner, -1);
  		if (qdisc_run_begin(q)) {
@@ -93,7 +93,7 @@ index 5853aad..7a9e2e6 100644
  				spin_unlock(&q->busylock);
  				contended = false;
  			}
-@@ -5744,6 +5748,11 @@ static __latent_entropy void net_tx_action(void)
+@@ -5847,6 +5851,11 @@ static __latent_entropy void net_tx_action(void)
  
  			if (!(q->flags & TCQ_F_NOLOCK)) {
  				root_lock = qdisc_lock(q);
@@ -105,7 +105,7 @@ index 5853aad..7a9e2e6 100644
  				spin_lock(root_lock);
  			} else if (unlikely(test_bit(__QDISC_STATE_DEACTIVATED,
  						     &q->state))) {
-@@ -5761,8 +5770,11 @@ static __latent_entropy void net_tx_action(void)
+@@ -5864,8 +5873,11 @@ static __latent_entropy void net_tx_action(void)
  
  			clear_bit(__QDISC_STATE_SCHED, &q->state);
  			qdisc_run(q);
@@ -118,6 +118,3 @@ index 5853aad..7a9e2e6 100644
  		}
  
  		rcu_read_unlock();
--- 
-2.47.3
-

@@ -29,13 +29,12 @@ the following patch.
 Fixes: 690e47d1403e ("sched/rt: Fix race in push_rt_task")
 
 Upstream-Status: Submitted [lkml, https://lore.kernel.org/r/20261123-migrate-on-ipi-v1-1-eacfe7e4b808@outlook.com]
-
 ---
  kernel/sched/rt.c | 11 +++++++++--
  1 file changed, 9 insertions(+), 2 deletions(-)
 
 diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
-index fc9737decfb7..cd14b4e92c17 100644
+index 6274bda1d570..e69691c5eb4c 100644
 --- a/kernel/sched/rt.c
 +++ b/kernel/sched/rt.c
 @@ -1908,19 +1908,26 @@ static struct rq *find_lock_lowest_rq(struct task_struct *task, struct rq *rq)
@@ -67,6 +66,3 @@ index fc9737decfb7..cd14b4e92c17 100644
  
  				double_unlock_balance(rq, lowest_rq);
  				lowest_rq = NULL;
--- 
-2.47.3
-

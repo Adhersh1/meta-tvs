@@ -7,7 +7,7 @@ Disk I/O is not real-time.  Nothing real-time should wait on the disk.
 
 ## Kernel
 
-The kernel is mainline 6.18.59 with `PREEMPT_RT` (`linux-yocto-rt`), the
+The kernel is mainline 6.18.67 with `PREEMPT_RT` (`linux-yocto-rt`), the
 newest 6.18 linux-yocto has.  The measurements below were made on 6.18.39.
 
 `config_preempt_rt.cfg`:
@@ -33,20 +33,24 @@ Cortex-A78 isn't vulnerable to Meltdown.
 ### Patches
 
 In `layers/meta-tegrademo/recipes-kernel/linux/linux-yocto-6.18/`; each one's
-description has the details and measurements.  Only 0001 is merged
-upstream, in 6.18.60; drop it when the kernel gets there.
+description has the details, and its `Upstream-Status` says where it is
+upstream.  0004 and 0009 are backports from later 6.18 releases: drop 0009 at
+6.18.68 and 0004 at 6.18.71.
 
 | Patch | What it fixes |
 |---|---|
-| 0001 | A real-time task waiting in `io_uring_enter()` with a timeout is woken from hard interrupt context, not from `ktimers` at FIFO 1 behind every other real-time task. |
 | 0002 | A real-time io_uring waiter isn't left asleep behind a preempted task that queued work before it. |
 | 0003 | Released io_uring rings waiting to be freed are bounded, so tearing down and rebuilding event loops can't build a backlog. |
 | 0004 | io_uring futex waits that fail to arm go back to the cache instead of to `kfree()`. |
-| 0009 | r8169 interrupts on RX overflow again; without it the RTL8168h could stop interrupting and drop the link for 5 seconds under receive bursts. |
+| 0009 | r8169 clears an RX overflow once it has emptied the ring; without it the RTL8168h could stop receiving and drop the link for 5 seconds under receive bursts. |
 | 0010 | The NAPI deferred-poll timer runs in hard interrupt context, not in `ktimers` at FIFO 1.  `eth0.rules`' interrupt deferral depends on it. |
 | 0011 | A preempted task that owns the qdisc is boosted, so a high-priority sender's packets don't wait tens of milliseconds behind it. |
-| 0012-0022 | SCTP: reassembly that isn't quadratic, partial delivery and PR-SCTP fixes, and a limit on how much a socket queues below SCTP (0014, `net.sctp.limit_output_bytes`). |
-| 0023 | A real-time task preempted inside a `spinlock_t` section gets its CPU back by pushing the preempting task to another CPU, as before 6.18.53.  Without it, SCTP round trips took up to 133 ms under a `SCHED_FIFO` CPU hog while other CPUs sat idle. |
+| 0013, 0016-0019, 0022, 0033, 0034 | SCTP: the PR-SCTP and partial delivery fixes posted to netdev.  They stop hangs after a message expires, aborted associations, lost or reordered messages, and sockets that are never freed. |
+| 0035 | SCTP: an ABORT handled from the socket backlog takes the RCU lock before it reads the bound addresses. |
+| 0012, 0014, 0020, 0021 | SCTP: reassembly that isn't quadratic, a limit on how much a socket queues below SCTP (0014, `net.sctp.limit_output_bytes`), larger partial delivery pieces, and large sends that don't hold the socket lock. |
+| 0024 | The device tree picks which CPU gets each PCIe controller's MSIs. |
+| 0025, 0026 | Each UVC stream copies its frames on its own thread, and MJPEG streams reserve a limited amount of USB bandwidth. |
+| 0031, 0032 | A real-time task preempted inside a `spinlock_t` section gets its CPU back by pushing the preempting task to another CPU, as before 6.18.53.  Without it, SCTP round trips took up to 133 ms under a `SCHED_FIFO` CPU hog while other CPUs sat idle. |
 
 `frc-kmeta` has two more: the BPMP debugfs mirror is built in the
 background (boot time), and the tegra186 timer requests its interrupt after

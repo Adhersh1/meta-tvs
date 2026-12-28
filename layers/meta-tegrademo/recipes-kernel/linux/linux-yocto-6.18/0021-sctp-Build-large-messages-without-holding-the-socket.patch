@@ -34,10 +34,10 @@ Assisted-by: LLM
  1 file changed, 73 insertions(+), 4 deletions(-)
 
 diff --git a/net/sctp/socket.c b/net/sctp/socket.c
-index 77b24239a49b..92a7646a1d06 100644
+index b94b3adc0c8c..682ee50b9bb8 100644
 --- a/net/sctp/socket.c
 +++ b/net/sctp/socket.c
-@@ -1797,10 +1797,70 @@ static int sctp_sendmsg_check_stream(struct sctp_association *asoc,
+@@ -1835,10 +1835,70 @@ static int sctp_sendmsg_check_stream(struct sctp_association *asoc,
  	return 0;
  }
  
@@ -109,7 +109,7 @@ index 77b24239a49b..92a7646a1d06 100644
  {
  	struct sock *sk = asoc->base.sk;
  	struct sctp_sock *sp = sctp_sk(sk);
-@@ -1863,7 +1923,16 @@ static int sctp_sendmsg_to_asoc(struct sctp_association *asoc,
+@@ -1901,7 +1961,16 @@ static int sctp_sendmsg_to_asoc(struct sctp_association *asoc,
  		pr_debug("%s: we associated primitively\n", __func__);
  	}
  
@@ -127,7 +127,7 @@ index 77b24239a49b..92a7646a1d06 100644
  	if (IS_ERR(datamsg)) {
  		err = PTR_ERR(datamsg);
  		goto err;
-@@ -1989,7 +2058,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
+@@ -2027,7 +2096,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
  			sctp_sendmsg_update_sinfo(asoc, sinfo, &cmsgs);
  
  			err = sctp_sendmsg_to_asoc(asoc, msg, msg_len,
@@ -136,7 +136,7 @@ index 77b24239a49b..92a7646a1d06 100644
  			if (err < 0)
  				goto out_unlock;
  
-@@ -2049,7 +2118,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
+@@ -2087,7 +2156,7 @@ static int sctp_sendmsg(struct sock *sk, struct msghdr *msg, size_t msg_len)
  	sctp_sendmsg_update_sinfo(asoc, sinfo, &cmsgs);
  
  	/* Send msg to the asoc */
@@ -145,6 +145,3 @@ index 77b24239a49b..92a7646a1d06 100644
  	if (new) {
  		if (err < 0 && err != -ESRCH && asoc->base.sk == sk)
  			sctp_association_free(asoc);
--- 
-2.47.3
-

@@ -26,13 +26,12 @@ recheck after the source rq lock is reacquired.
 Fixes: dae5c0292080 ("sched/rt,dl: Skip migrate-disabled tasks when picking a push candidate")
 
 Upstream-Status: Submitted [lkml, https://lore.kernel.org/r/20261123-migrate-on-ipi-v1-2-eacfe7e4b808@outlook.com]
-
 ---
  kernel/sched/rt.c | 13 +++++++------
  1 file changed, 7 insertions(+), 6 deletions(-)
 
 diff --git a/kernel/sched/rt.c b/kernel/sched/rt.c
-index cd14b4e92c17..b6558e43da88 100644
+index e69691c5eb4c..14f4c0da6b76 100644
 --- a/kernel/sched/rt.c
 +++ b/kernel/sched/rt.c
 @@ -1851,7 +1851,7 @@ static int find_lowest_rq(struct task_struct *task)
@@ -83,6 +82,3 @@ index cd14b4e92c17..b6558e43da88 100644
  		if (task == next_task) {
  			/*
  			 * The task hasn't migrated, and is still the next
--- 
-2.47.3
-

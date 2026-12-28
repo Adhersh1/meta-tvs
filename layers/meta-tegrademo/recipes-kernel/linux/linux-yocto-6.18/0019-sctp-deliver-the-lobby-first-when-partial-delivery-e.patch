@@ -18,7 +18,9 @@ Move the association's messages out of the lobby first: they all arrived
 before what the drain delivers.  sp->pd_mode stays set for the drain as
 before, so that it only starts partial delivery again if fragment
 interleave allows that, and with it off, the drained messages still go
-through the lobby.
+through the lobby.  And when other associations are still in partial
+delivery, have sctp_clear_pd() report the messages it moves out of the
+lobby, so that sctp_ulpq_abort_pd() wakes the reader for them.
 
 Found with a stress test program we wrote while working on our userspace
 SCTP message bridge application.  It sends large ordered messages over a
@@ -36,22 +38,23 @@ with it.
 
 Fixes: ef5d4cf2f9aa ("[SCTP]: Flush fragment queue when exiting partial delivery.")
 Cc: stable@vger.kernel.org
+Tested-by: Minghui Zhang <zhangminghui01@kylinos.cn>
 Signed-off-by: Austin Schuh <austin.linux@gmail.com>
 
-Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-5-austin.linux@gmail.com]
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261226231437.304988-5-austin.linux@gmail.com (v3); this is the version for v4]
 
 ---
  net/sctp/ulpqueue.c | 48 ++++++++++++++++++++++++++++++++-------------
  1 file changed, 34 insertions(+), 14 deletions(-)
 
 diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
-index 91b8fc2b2364..19f9d615237e 100644
+index 60cc2892450f..f82f40d255e2 100644
 --- a/net/sctp/ulpqueue.c
 +++ b/net/sctp/ulpqueue.c
-@@ -119,6 +119,28 @@ int sctp_ulpq_tail_data(struct sctp_ulpq *ulpq, struct sctp_chunk *chunk,
+@@ -118,6 +118,28 @@ int sctp_ulpq_tail_data(struct sctp_ulpq *ulpq, struct sctp_chunk *chunk,
+ 	return event_eor;
  }
  
- /* Add a new event for propagation to the ULP.  */
 +/* Move @asoc's messages from the partial delivery lobby to the receive
 + * queue.  Returns whether there were any.
 + */
@@ -74,9 +77,9 @@ index 91b8fc2b2364..19f9d615237e 100644
 +	return ret;
 +}
 +
+ /* Add a new event for propagation to the ULP.  */
  /* Clear the partial delivery mode for this socket.   Note: This
   * assumes that no association is currently in partial delivery mode.
-  */
 @@ -141,19 +163,8 @@ int sctp_clear_pd(struct sock *sk, struct sctp_association *asoc)
  		 * associations that is exiting PD (all of its notifications
  		 * are posted here).
@@ -95,7 +98,7 @@ index 91b8fc2b2364..19f9d615237e 100644
 -			}
 -		}
 +		if (asoc)
-+			sctp_pd_lobby_flush(sk, asoc);
++			return sctp_pd_lobby_flush(sk, asoc);
  	}
  
  	return 0;
@@ -119,6 +122,3 @@ index 91b8fc2b2364..19f9d615237e 100644
  }
  
  int sctp_ulpq_tail_event(struct sctp_ulpq *ulpq, struct sk_buff_head *skb_list)
--- 
-2.47.3
-

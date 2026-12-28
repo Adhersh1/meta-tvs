@@ -21,10 +21,10 @@ Assisted-by: LLM
  8 files changed, 178 insertions(+), 1 deletion(-)
 
 diff --git a/Documentation/networking/ip-sysctl.rst b/Documentation/networking/ip-sysctl.rst
-index 27a861053b2f..e5077a16dfa2 100644
+index 9b8a1980bb54..5c1aa70cf7e6 100644
 --- a/Documentation/networking/ip-sysctl.rst
 +++ b/Documentation/networking/ip-sysctl.rst
-@@ -3716,6 +3716,20 @@ l3mdev_accept - BOOLEAN
+@@ -3718,6 +3718,20 @@ l3mdev_accept - BOOLEAN
  
  	Default: 1 (enabled)
  
@@ -62,7 +62,7 @@ index c0f97f36389e..180bed8c86ad 100644
  	 * Path.Max.Retrans	    - 5	 attempts (per destination address)
  	 * Max.Init.Retransmits	    - 8	 attempts
 diff --git a/include/net/sctp/structs.h b/include/net/sctp/structs.h
-index e7eb85b59376..2e334db2931a 100644
+index af9b760d3725..7f8bbb1290cd 100644
 --- a/include/net/sctp/structs.h
 +++ b/include/net/sctp/structs.h
 @@ -237,6 +237,11 @@ struct sctp_sock {
@@ -127,7 +127,7 @@ index 23e96305cad7..e52c41d444ec 100644
  	    tp->dst_pending_confirm)
  		tp->dst_pending_confirm = 0;
 diff --git a/net/sctp/outqueue.c b/net/sctp/outqueue.c
-index cecf1e042216..f3aa0a709225 100644
+index 4595fe218fa2..202c4530a71b 100644
 --- a/net/sctp/outqueue.c
 +++ b/net/sctp/outqueue.c
 @@ -27,6 +27,7 @@
@@ -138,7 +138,7 @@ index cecf1e042216..f3aa0a709225 100644
  #include <linux/list.h>   /* For struct list_head */
  #include <linux/socket.h>
  #include <linux/ip.h>
-@@ -1127,7 +1128,8 @@ static void sctp_outq_flush_data(struct sctp_flush_ctx *ctx,
+@@ -1153,7 +1154,8 @@ static void sctp_outq_flush_data(struct sctp_flush_ctx *ctx,
  		sctp_transport_burst_limited(ctx->transport);
  
  	/* Finally, transmit new packets.  */
@@ -148,7 +148,7 @@ index cecf1e042216..f3aa0a709225 100644
  		__u32 sid = ntohs(chunk->subh.data_hdr->stream);
  		__u8 stream_state = SCTP_SO(&ctx->asoc->stream, sid)->state;
  
-@@ -1226,6 +1228,122 @@ static void sctp_outq_flush_transports(struct sctp_flush_ctx *ctx)
+@@ -1252,6 +1254,122 @@ static void sctp_outq_flush_transports(struct sctp_flush_ctx *ctx)
  	}
  }
  
@@ -272,10 +272,10 @@ index cecf1e042216..f3aa0a709225 100644
   *
   * Description: Send everything in q which we legally can, subject to
 diff --git a/net/sctp/socket.c b/net/sctp/socket.c
-index d658533f6d65..77b24239a49b 100644
+index f943fe0924c3..b94b3adc0c8c 100644
 --- a/net/sctp/socket.c
 +++ b/net/sctp/socket.c
-@@ -5095,6 +5095,10 @@ static int sctp_init_sock(struct sock *sk)
+@@ -5133,6 +5133,10 @@ static int sctp_init_sock(struct sock *sk)
  	sp->frag_interleave = 0;
  	sp->probe_interval = net->sctp.probe_interval;
  
@@ -286,7 +286,7 @@ index d658533f6d65..77b24239a49b 100644
  	/* Create a per socket endpoint structure.  Even if we
  	 * change the data structure relationships, this may still
  	 * be useful for storing pre-connect address information.
-@@ -9702,6 +9706,7 @@ struct proto sctp_prot = {
+@@ -9751,6 +9755,7 @@ struct proto sctp_prot = {
  	.bind        =	sctp_bind,
  	.bind_add    =  sctp_bind_add,
  	.backlog_rcv =	sctp_backlog_rcv,
@@ -294,7 +294,7 @@ index d658533f6d65..77b24239a49b 100644
  	.hash        =	sctp_hash,
  	.unhash      =	sctp_unhash,
  	.no_autobind =	true,
-@@ -9757,6 +9762,7 @@ struct proto sctpv6_prot = {
+@@ -9806,6 +9811,7 @@ struct proto sctpv6_prot = {
  	.bind		= sctp_bind,
  	.bind_add	= sctp_bind_add,
  	.backlog_rcv	= sctp_backlog_rcv,
@@ -322,6 +322,3 @@ index fca840484ebf..07e6f50f1279 100644
  };
  
  static int proc_sctp_do_hmac_alg(const struct ctl_table *ctl, int write,
--- 
-2.47.3
-

@@ -27,7 +27,7 @@ Assisted-by: LLM
  2 files changed, 52 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/pci/controller/dwc/pcie-designware-host.c b/drivers/pci/controller/dwc/pcie-designware-host.c
-index 8a36bf44cb32..8bd254a35b36 100644
+index 48e4a887bb1b..d99eb6a870fd 100644
 --- a/drivers/pci/controller/dwc/pcie-designware-host.c
 +++ b/drivers/pci/controller/dwc/pcie-designware-host.c
 @@ -186,12 +186,22 @@ static int dw_pcie_irq_domain_alloc(struct irq_domain *domain,
@@ -109,10 +109,10 @@ index 8a36bf44cb32..8bd254a35b36 100644
  	 * Even though the iMSI-RX Module supports 64-bit addresses some
  	 * peripheral PCIe devices may lack 64-bit message support. In
 diff --git a/drivers/pci/controller/dwc/pcie-designware.h b/drivers/pci/controller/dwc/pcie-designware.h
-index aa27211b68dd..5e53d446e062 100644
+index c01634c0211f..923a4e94a268 100644
 --- a/drivers/pci/controller/dwc/pcie-designware.h
 +++ b/drivers/pci/controller/dwc/pcie-designware.h
-@@ -425,6 +425,7 @@ struct dw_pcie_rp {
+@@ -426,6 +426,7 @@ struct dw_pcie_rp {
  	dma_addr_t		msi_data;
  	struct irq_chip		*msi_irq_chip;
  	u32			num_vectors;
@@ -120,6 +120,3 @@ index aa27211b68dd..5e53d446e062 100644
  	u32			irq_mask[MAX_MSI_CTRLS];
  	struct pci_host_bridge  *bridge;
  	raw_spinlock_t		lock;
--- 
-2.47.3
-

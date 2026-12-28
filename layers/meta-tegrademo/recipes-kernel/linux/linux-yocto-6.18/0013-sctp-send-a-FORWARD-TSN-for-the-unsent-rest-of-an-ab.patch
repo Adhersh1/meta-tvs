@@ -14,18 +14,26 @@ The peer waits for the rest forever, holding up the stream, and then
 the rest of the association once later messages fill the receive
 window.
 
-RFC 3758, Section 3.5, A3 says all fragments of a message are abandoned
-at the same time.  Do that in sctp_check_transmitted(): give the unsent
-fragments TSNs and put them on the abandoned list, so that the FORWARD
-TSN generated right after skips the whole message.  The other places
-that abandon sent chunks only see ones above the cumulative TSN, so a
-FORWARD TSN is sent for those already.
+The same happens when sent fragments are abandoned elsewhere and then
+acked: when they are pruned for a message of higher priority, or found
+expired on the retransmit queue by __sctp_outq_flush_rtx().  When
+sctp_retransmit_mark() abandons them after T3-rtx, a FORWARD TSN goes
+out right away, but if it is lost and they arrive, the SACK that acks
+them stops it from being sent again.  Either way the unsent rest is
+freed without TSNs.
 
-The unsent rest can be longer than the peer's TSN map, and the peer
-drops a FORWARD TSN beyond that, so skip at most that far at a time.
-And since these fragments now have TSNs, report them as unsent in
-SCTP_SEND_FAILED events by whether they were sent rather than by their
-TSN.
+RFC 3758, Section 3.5, A3 says all fragments of a message are abandoned
+at the same time.  Do that wherever sent fragments are abandoned.  The
+rest of the message already has its SSN or MID, so one TSN above the
+cumulative TSN is enough for a FORWARD TSN to skip it: give it to the
+first unsent fragment, put that on the abandoned list, and free the
+others.  The FORWARD TSN goes out with the next SACK, or right away
+after T3-rtx, and again with every SACK until that TSN is acked.  When
+the message is pruned, the unsent fragments still count towards the
+space pruning frees and in the PRIO statistics, and are still reported
+in SCTP_SEND_FAILED events, as when sctp_outq_flush_data() freed them.
+And since the fragment now has a TSN, report it as unsent in
+SCTP_SEND_FAILED events by whether it was sent rather than by its TSN.
 
 Found by a unit test for the I-DATA support in our userspace SCTP
 message bridge application, which hung.  Over loopback, it sends a
@@ -47,25 +55,29 @@ the receiving bridge timed out and reset the association 7 or 8 times a
 minute, in 6 of 6 runs; with this patch, in none of 3.
 
 The unsent_tail cases added to sctp_ifwdtsn.sh later in this series
-reproduce this on net/main.  Without this patch, no FORWARD TSN is sent
-and the next message on the stream is never delivered.  With it, they
-pass in 10 of 10 runs.  The other two changes have tests too: the
-unsent_tail_long cases, whose unsent rest is longer than the TSN map,
-fail without the limit in sctp_generate_fwdtsn() and
-sctp_generate_iftsn(), and the unsent_tail cases fail if
-SCTP_SEND_FAILED events go by the TSN.
+reproduce this on net/main, and further cases do the same with the
+message pruned for one of higher priority (unsent_tail_prio), abandoned
+by T3-rtx while its first fragments are on their way and the FORWARD
+TSN sent then is lost (unsent_tail_t3), and expired on the retransmit
+queue (unsent_tail_rtxq).  Without this patch, no FORWARD TSN skips the
+message and the next message on the stream is never delivered.  With
+it, they pass in 10 of 10 runs.  With any one of the four new calls
+taken out, only the cases for its path fail.  The unsent_tail cases
+also fail if SCTP_SEND_FAILED events go by the TSN, and the
+unsent_tail_prio cases if pruning doesn't count the unsent fragments or
+report them in SCTP_SEND_FAILED events.
 
 Fixes: e5f612969c6f ("sctp: abandon the whole msg if one part of a fragmented message is abandoned")
 Cc: stable@vger.kernel.org
+Tested-by: Minghui Zhang <zhangminghui01@kylinos.cn>
 Signed-off-by: Austin Schuh <austin.linux@gmail.com>
 
-Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261213211121.1036527-2-austin.linux@gmail.com]
+Upstream-Status: Submitted [netdev, https://lore.kernel.org/r/20261226231437.304988-2-austin.linux@gmail.com (v3); this is the version for v4]
 
 ---
- net/sctp/chunk.c             |  3 ++-
- net/sctp/outqueue.c          | 37 ++++++++++++++++++++++++++++++++++++
- net/sctp/stream_interleave.c |  3 +++
- 3 files changed, 42 insertions(+), 1 deletion(-)
+ net/sctp/chunk.c    |  3 ++-
+ net/sctp/outqueue.c | 62 ++++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 63 insertions(+), 2 deletions(-)
 
 diff --git a/net/sctp/chunk.c b/net/sctp/chunk.c
 index c655b571ca01..1dbb7b223d12 100644
@@ -82,81 +94,114 @@ index c655b571ca01..1dbb7b223d12 100644
  		if (sctp_ulpevent_type_enabled(asoc->subscribe,
  					       SCTP_SEND_FAILED)) {
 diff --git a/net/sctp/outqueue.c b/net/sctp/outqueue.c
-index e92fb9da4647..6a796c041435 100644
+index e92fb9da4647..eb2166719723 100644
 --- a/net/sctp/outqueue.c
 +++ b/net/sctp/outqueue.c
-@@ -339,6 +339,39 @@ static void sctp_insert_list(struct list_head *head, struct list_head *new)
+@@ -339,6 +339,58 @@ static void sctp_insert_list(struct list_head *head, struct list_head *new)
  		list_add_tail(new, head);
  }
  
 +/* RFC 3758 A3: abandon the unsent rest of a message along with what was
-+ * sent, giving it TSNs so that a FORWARD TSN can skip the whole message.
++ * sent.  The sent fragments may all be acked by now, and then only a TSN
++ * above the cumulative TSN makes a FORWARD TSN skip the message.  The rest
++ * already has its SSN or MID, so one TSN is enough: give it to the first
++ * unsent fragment and free the others.
++ *
++ * Returns the number of unsent fragments abandoned.  @pruned is for PRIO
++ * pruning, which takes the size of the fragments abandoned off *@pruned.
 + */
-+static void sctp_outq_abandon_unsent(struct sctp_outq *q,
-+				     struct sctp_datamsg *msg)
++static int sctp_outq_abandon_unsent(struct sctp_outq *q,
++				    struct sctp_datamsg *msg, int *pruned)
 +{
 +	struct sctp_stream *stream = &q->asoc->stream;
-+	struct sctp_chunk *chunk;
++	struct sctp_chunk *chunk, *tmp;
++	bool skip = false;
++	int n = 0;
 +
 +	/* Fragments are sent in order: nothing to do if the last one has a
 +	 * TSN, or was already freed unsent by another path.
 +	 */
 +	chunk = list_last_entry(&msg->chunks, struct sctp_chunk, frag_list);
 +	if (chunk->has_tsn || list_empty(&chunk->list))
-+		return;
++		return 0;
 +
 +	if (stream->out_curr == SCTP_SO(stream, sctp_chunk_stream_no(chunk)))
 +		stream->out_curr = NULL;
 +
 +	q->sched->unsched_all(stream);
-+	list_for_each_entry(chunk, &msg->chunks, frag_list) {
++	list_for_each_entry_safe(chunk, tmp, &msg->chunks, frag_list) {
 +		if (chunk->has_tsn || list_empty(&chunk->list))
 +			continue;
 +
 +		sctp_sched_dequeue_common(q, chunk);
++		n++;
 +		sctp_chunk_fail(chunk, 0);
++		if (pruned)
++			*pruned -= chunk->skb->truesize +
++				   sizeof(struct sctp_chunk);
++		if (skip) {
++			sctp_chunk_free(chunk);
++			continue;
++		}
 +		sctp_chunk_assign_tsn(chunk);
 +		/* Newest TSN, so it goes last. */
 +		list_add_tail(&chunk->transmitted_list, &q->abandoned);
++		skip = true;
 +	}
 +	q->sched->sched_all(stream);
++
++	return n;
 +}
 +
  static int sctp_prsctp_prune_sent(struct sctp_association *asoc,
  				  struct sctp_sndrcvinfo *sinfo,
  				  struct list_head *queue, int msg_len)
-@@ -1463,6 +1496,7 @@ static void sctp_check_transmitted(struct sctp_outq *q,
+@@ -347,6 +399,7 @@ static int sctp_prsctp_prune_sent(struct sctp_association *asoc,
+ 
+ 	list_for_each_entry_safe(chk, temp, queue, transmitted_list) {
+ 		struct sctp_stream_out *streamout;
++		int unsent;
+ 
+ 		if (!chk->msg->abandoned &&
+ 		    (!SCTP_PR_PRIO_ENABLED(chk->sinfo.sinfo_flags) ||
+@@ -357,11 +410,15 @@ static int sctp_prsctp_prune_sent(struct sctp_association *asoc,
+ 		list_del_init(&chk->transmitted_list);
+ 		sctp_insert_list(&asoc->outqueue.abandoned,
+ 				 &chk->transmitted_list);
++		unsent = sctp_outq_abandon_unsent(&asoc->outqueue, chk->msg,
++						  &msg_len);
+ 
+ 		streamout = SCTP_SO(&asoc->stream, chk->sinfo.sinfo_stream);
+-		asoc->sent_cnt_removable--;
++		asoc->sent_cnt_removable -= 1 + unsent;
+ 		asoc->abandoned_sent[SCTP_PR_INDEX(PRIO)]++;
+ 		streamout->ext->abandoned_sent[SCTP_PR_INDEX(PRIO)]++;
++		asoc->abandoned_unsent[SCTP_PR_INDEX(PRIO)] += unsent;
++		streamout->ext->abandoned_unsent[SCTP_PR_INDEX(PRIO)] += unsent;
+ 
+ 		if (queue != &asoc->outqueue.retransmit &&
+ 		    !chk->tsn_gap_acked) {
+@@ -463,6 +520,7 @@ void sctp_retransmit_mark(struct sctp_outq *q,
+ 		if (sctp_chunk_abandoned(chunk)) {
+ 			list_del_init(lchunk);
+ 			sctp_insert_list(&q->abandoned, lchunk);
++			sctp_outq_abandon_unsent(q, chunk->msg, NULL);
+ 
+ 			/* If this chunk has not been previousely acked,
+ 			 * stop considering it 'outstanding'.  Our peer
+@@ -639,6 +697,7 @@ static int __sctp_outq_flush_rtx(struct sctp_outq *q, struct sctp_packet *pkt,
+ 			list_del_init(&chunk->transmitted_list);
+ 			sctp_insert_list(&q->abandoned,
+ 					 &chunk->transmitted_list);
++			sctp_outq_abandon_unsent(q, chunk->msg, NULL);
+ 			continue;
+ 		}
+ 
+@@ -1463,6 +1522,7 @@ static void sctp_check_transmitted(struct sctp_outq *q,
  		if (sctp_chunk_abandoned(tchunk)) {
  			/* Move the chunk to abandoned list. */
  			sctp_insert_list(&q->abandoned, lchunk);
-+			sctp_outq_abandon_unsent(q, tchunk->msg);
++			sctp_outq_abandon_unsent(q, tchunk->msg, NULL);
  
  			/* If this chunk has not been acked, stop
  			 * considering it as 'outstanding'.
-@@ -1875,6 +1909,9 @@ void sctp_generate_fwdtsn(struct sctp_outq *q, __u32 ctsn)
- 			list_del_init(lchunk);
- 			sctp_chunk_free(chunk);
- 		} else {
-+			/* The peer drops a FORWARD TSN past its TSN map. */
-+			if (TSN_lte(ctsn + SCTP_TSN_MAP_SIZE, tsn))
-+				break;
- 			if (TSN_lte(tsn, asoc->adv_peer_ack_point+1)) {
- 				asoc->adv_peer_ack_point = tsn;
- 				if (chunk->chunk_hdr->flags &
-diff --git a/net/sctp/stream_interleave.c b/net/sctp/stream_interleave.c
-index 1113b3455369..b0e3baa80369 100644
---- a/net/sctp/stream_interleave.c
-+++ b/net/sctp/stream_interleave.c
-@@ -1118,6 +1118,9 @@ static void sctp_generate_iftsn(struct sctp_outq *q, __u32 ctsn)
- 		if (TSN_lte(tsn, ctsn)) {
- 			list_del_init(lchunk);
- 			sctp_chunk_free(chunk);
-+		} else if (TSN_lte(ctsn + SCTP_TSN_MAP_SIZE, tsn)) {
-+			/* The peer drops an I-FORWARD-TSN past its TSN map. */
-+			break;
- 		} else if (TSN_lte(tsn, asoc->adv_peer_ack_point + 1)) {
- 			__be16 sid = chunk->subh.idata_hdr->stream;
- 			__be32 mid = chunk->subh.idata_hdr->mid;
--- 
-2.47.3
-

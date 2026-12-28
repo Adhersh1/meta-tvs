@@ -1,4 +1,4 @@
-From 14d76098fb3687228d8e9cc7464b85674e158d90 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
 Date: Thu, 15 Oct 2026 11:56:48 -0700
 Subject: [PATCH] io_uring: don't trust an earlier task_work add to wake on
@@ -30,10 +30,10 @@ Upstream-Status: Pending
  1 file changed, 10 insertions(+), 2 deletions(-)
 
 diff --git a/io_uring/io_uring.c b/io_uring/io_uring.c
-index a938ea85f1fb..f8c953bd15c1 100644
+index df5f33a0f937..819dc24d9f6e 100644
 --- a/io_uring/io_uring.c
 +++ b/io_uring/io_uring.c
-@@ -1320,8 +1320,16 @@ static void io_req_local_work_add(struct io_kiocb *req, unsigned flags)
+@@ -1388,8 +1388,16 @@ static void io_req_local_work_add(struct io_kiocb *req, unsigned flags)
  	/* not enough or no one is waiting */
  	if (nr_tw < nr_wait)
  		return;
@@ -52,6 +52,3 @@ index a938ea85f1fb..f8c953bd15c1 100644
  		return;
  	wake_up_state(ctx->submitter_task, TASK_INTERRUPTIBLE);
  }
--- 
-2.47.3
-

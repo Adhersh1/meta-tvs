@@ -34,6 +34,9 @@ the messages delivered.
 Starting partial delivery from the runs checks sctp_ulpq_pd_can_start()
 and records the message with sctp_ulpq_pd_track(), as the scan does.
 
+Dropping the fragments of skipped messages
+(sctp_ulpq_reasm_flush_skipped()) invalidates the runs too.
+
 Upstream-Status: Pending
 Assisted-by: LLM
 ---
@@ -42,7 +45,7 @@ Assisted-by: LLM
  2 files changed, 264 insertions(+), 3 deletions(-)
 
 diff --git a/include/net/sctp/ulpqueue.h b/include/net/sctp/ulpqueue.h
-index 55ac6873fbd9..cc9d550509c4 100644
+index fc3eccfe30d7..93a494cb4d17 100644
 --- a/include/net/sctp/ulpqueue.h
 +++ b/include/net/sctp/ulpqueue.h
 @@ -25,6 +25,17 @@
@@ -85,7 +88,7 @@ index 55ac6873fbd9..cc9d550509c4 100644
  
  /* Prototypes. */
 diff --git a/net/sctp/ulpqueue.c b/net/sctp/ulpqueue.c
-index 710d4cedafda..c3be2a9468c4 100644
+index a67301ef96d0..a2b640be5270 100644
 --- a/net/sctp/ulpqueue.c
 +++ b/net/sctp/ulpqueue.c
 @@ -35,6 +35,136 @@ static struct sctp_ulpevent *sctp_ulpq_order(struct sctp_ulpq *,
@@ -244,7 +247,7 @@ index 710d4cedafda..c3be2a9468c4 100644
  	atomic_inc(&sp->pd_mode);
  	ulpq->pd_mode = 1;
  }
-@@ -436,7 +571,8 @@ static bool sctp_ulpq_pd_can_start(struct sctp_ulpq *ulpq, struct sk_buff *first
+@@ -446,7 +581,8 @@ static bool sctp_ulpq_pd_can_start(struct sctp_ulpq *ulpq, struct sk_buff *first
  /* Helper function to check if an incoming chunk has filled up the last
   * missing fragment in a SCTP datagram and return the corresponding event.
   */
@@ -254,7 +257,7 @@ index 710d4cedafda..c3be2a9468c4 100644
  {
  	struct sk_buff *pos;
  	struct sctp_ulpevent *cevent;
-@@ -550,6 +686,95 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ul
+@@ -558,6 +694,94 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_reassembled(struct sctp_ulpq *ul
  	goto done;
  }
  
@@ -274,7 +277,7 @@ index 710d4cedafda..c3be2a9468c4 100644
 +	struct sctp_association *asoc = ulpq->asoc;
 +	struct sctp_ulpq_reasm_run *run = NULL;
 +	struct sctp_ulpevent *retval;
-+	u32 pd_point, last_tsn;
++	u32 pd_point;
 +	int i;
 +
 +	if (ulpq->reasm_runs_valid && new)
@@ -335,13 +338,12 @@ index 710d4cedafda..c3be2a9468c4 100644
 +	pd_point = sctp_sk(asoc->base.sk)->pd_point;
 +	if (!pd_point || pd_point > ulpq->reasm_runs[0].len)
 +		return NULL;
-+	last_tsn = sctp_skb2event(ulpq->reasm_runs[0].last)->tsn;
 +	retval = sctp_make_reassembled_event(asoc->base.net, &ulpq->reasm,
 +					     ulpq->reasm_runs[0].first,
 +					     ulpq->reasm_runs[0].last);
 +	sctp_ulpq_reasm_runs_invalidate(ulpq);
 +	if (retval) {
-+		sctp_ulpq_pd_track(ulpq, retval, last_tsn);
++		sctp_ulpq_pd_track(ulpq, retval);
 +		sctp_ulpq_set_pd(ulpq);
 +	}
 +	return retval;
@@ -350,15 +352,15 @@ index 710d4cedafda..c3be2a9468c4 100644
  /* Retrieve the next set of fragments of a partial message. */
  static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
  {
-@@ -614,6 +839,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
+@@ -619,6 +843,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_partial(struct sctp_ulpq *ulpq)
+ done:
+ 	retval = sctp_make_reassembled_event(ulpq->asoc->base.net, &ulpq->reasm,
  					     first_frag, last_frag);
- 	if (retval)
- 		sctp_ulpq_pd_track(ulpq, retval, last_tsn);
 +	sctp_ulpq_reasm_runs_invalidate(ulpq);
  	if (retval && is_last)
  		retval->msg_flags |= MSG_EOR;
  
-@@ -637,10 +863,16 @@ static struct sctp_ulpevent *sctp_ulpq_reasm(struct sctp_ulpq *ulpq,
+@@ -642,10 +867,16 @@ static struct sctp_ulpevent *sctp_ulpq_reasm(struct sctp_ulpq *ulpq,
  
  	sctp_ulpq_store_reasm(ulpq, event);
  	if (!ulpq->pd_mode)
@@ -376,15 +378,15 @@ index 710d4cedafda..c3be2a9468c4 100644
  		/* Do not even bother unless this is the next tsn to
  		 * be delivered.
  		 */
-@@ -718,6 +950,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_first(struct sctp_ulpq *ulpq)
+@@ -722,6 +953,7 @@ static struct sctp_ulpevent *sctp_ulpq_retrieve_first(struct sctp_ulpq *ulpq)
  					     first_frag, last_frag);
  	if (retval)
- 		sctp_ulpq_pd_track(ulpq, retval, last_tsn);
+ 		sctp_ulpq_pd_track(ulpq, retval);
 +	sctp_ulpq_reasm_runs_invalidate(ulpq);
  	return retval;
  }
  
-@@ -756,6 +989,7 @@ void sctp_ulpq_reasm_flushtsn(struct sctp_ulpq *ulpq, __u32 fwd_tsn)
+@@ -760,6 +992,7 @@ void sctp_ulpq_reasm_flushtsn(struct sctp_ulpq *ulpq, __u32 fwd_tsn)
  		if (TSN_lte(tsn, fwd_tsn)) {
  			__skb_unlink(pos, &ulpq->reasm);
  			sctp_ulpevent_free(event);
@@ -392,7 +394,7 @@ index 710d4cedafda..c3be2a9468c4 100644
  		} else
  			break;
  	}
-@@ -773,7 +1007,7 @@ static void sctp_ulpq_reasm_drain(struct sctp_ulpq *ulpq)
+@@ -777,7 +1010,7 @@ static void sctp_ulpq_reasm_drain(struct sctp_ulpq *ulpq)
  	if (skb_queue_empty(&ulpq->reasm))
  		return;
  
@@ -401,7 +403,15 @@ index 710d4cedafda..c3be2a9468c4 100644
  		struct sk_buff_head temp;
  
  		skb_queue_head_init(&temp);
-@@ -1058,6 +1292,8 @@ __u16 sctp_ulpq_renege_list(struct sctp_ulpq *ulpq, struct sk_buff_head *list,
+@@ -1018,6 +1251,7 @@ void sctp_ulpq_reasm_flush_skipped(struct sctp_ulpq *ulpq)
+ 
+ 		__skb_unlink(pos, &ulpq->reasm);
+ 		sctp_ulpevent_free(event);
++		sctp_ulpq_reasm_runs_invalidate(ulpq);
+ 	}
+ }
+ 
+@@ -1090,6 +1324,8 @@ __u16 sctp_ulpq_renege_list(struct sctp_ulpq *ulpq, struct sk_buff_head *list,
  		/* Unlink the event, then renege all applicable TSNs. */
  		__skb_unlink(skb, list);
  		sctp_ulpevent_free(event);
@@ -410,6 +420,3 @@ index 710d4cedafda..c3be2a9468c4 100644
  		while (TSN_lte(tsn, last_tsn)) {
  			sctp_tsnmap_renege(tsnmap, tsn);
  			tsn++;
--- 
-2.47.3
-

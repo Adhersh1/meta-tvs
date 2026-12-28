@@ -1,5 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Austin Schuh <austin.linux@gmail.com>
-Date: Thu, 30 Oct 2026 01:50:00 -0700
+Date: Fri, 30 Oct 2026 01:50:00 -0700
 Subject: [PATCH] net: run the NAPI deferred-poll timer in hard IRQ context
 
 With napi_defer_hard_irqs and gro_flush_timeout set, the device IRQ
@@ -28,10 +29,10 @@ Assisted-by: LLM
  1 file changed, 13 insertions(+), 5 deletions(-)
 
 diff --git a/net/core/dev.c b/net/core/dev.c
-index 0bfd5e9940df..9a81f060a6e4 100644
+index 7281f53aa869..c42e354ccdec 100644
 --- a/net/core/dev.c
 +++ b/net/core/dev.c
-@@ -6740,6 +6740,15 @@ void __napi_schedule_irqoff(struct napi_struct *n)
+@@ -6800,6 +6800,15 @@ void __napi_schedule_irqoff(struct napi_struct *n)
  }
  EXPORT_SYMBOL(__napi_schedule_irqoff);
  
@@ -47,7 +48,7 @@ index 0bfd5e9940df..9a81f060a6e4 100644
  bool napi_complete_done(struct napi_struct *n, int work_done)
  {
  	unsigned long flags, val, new, timeout = 0;
-@@ -6804,8 +6813,7 @@ bool napi_complete_done(struct napi_struct *n, int work_done)
+@@ -6864,8 +6873,7 @@ bool napi_complete_done(struct napi_struct *n, int work_done)
  	}
  
  	if (timeout)
@@ -57,7 +58,7 @@ index 0bfd5e9940df..9a81f060a6e4 100644
  	return ret;
  }
  EXPORT_SYMBOL(napi_complete_done);
-@@ -6876,7 +6884,7 @@ static void busy_poll_stop(struct napi_struct *napi, void *have_poll_lock,
+@@ -6947,7 +6955,7 @@ static void busy_poll_stop(struct napi_struct *napi, void *have_poll_lock,
  
  		clear_bit(NAPI_STATE_SCHED, &napi->state);
  		hrtimer_start(&napi->timer, ns_to_ktime(timeout),
@@ -66,7 +67,7 @@ index 0bfd5e9940df..9a81f060a6e4 100644
  	} else {
  		/* Use driver poll to re-enable device interrupts. */
  		rc = napi->poll(napi, budget);
-@@ -7014,7 +7022,7 @@ void napi_suspend_irqs(unsigned int napi_id)
+@@ -7085,7 +7093,7 @@ void napi_suspend_irqs(unsigned int napi_id)
  
  		if (timeout)
  			hrtimer_start(&napi->timer, ns_to_ktime(timeout),
@@ -75,7 +76,7 @@ index 0bfd5e9940df..9a81f060a6e4 100644
  	}
  	rcu_read_unlock();
  }
-@@ -7518,7 +7526,7 @@ void netif_napi_add_weight_locked(struct net_device *dev,
+@@ -7596,7 +7604,7 @@ void netif_napi_add_weight_locked(struct net_device *dev,
  
  	INIT_LIST_HEAD(&napi->poll_list);
  	INIT_HLIST_NODE(&napi->napi_hash_node);

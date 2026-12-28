@@ -12,23 +12,21 @@ SRC_URI:append:tegra = " \
     file://config_tracers.cfg \
     file://config_preempt_rt.cfg \
     file://config_rtc.cfg \
-    file://0001-io_uring-wait-wake-real-time-waiters-from-hard-interrupt-context.patch \
     file://0002-io_uring-don-t-trust-an-earlier-task_work-add-to-wak.patch \
     file://0003-io_uring-bound-the-number-of-released-rings-waiting-.patch \
     file://0004-io_uring-futex-return-a-wait-s-data-to-the-cache-whe.patch \
     file://0009-r8169-clear-RxOverflow-before-unmasking-interrupts.patch \
     file://0010-net-run-the-NAPI-deferred-poll-timer-in-hard-IRQ-context.patch \
     file://0011-net-sched-boost-a-preempted-qdisc-owner-on-PREEMPT_RT.patch \
-    file://0027-sctp-abort-unordered-partial-delivery-when-its-messa.patch \
-    file://0028-sctp-fix-I-FORWARD-TSN-handling-of-fragments-on-othe.patch \
-    file://0029-sctp-report-the-partially-delivered-MID-in-PARTIAL_D.patch \
-    file://0030-sctp-do-not-free-a-new-asoc-peeled-off-while-sendmsg.patch \
     file://0013-sctp-send-a-FORWARD-TSN-for-the-unsent-rest-of-an-ab.patch \
     file://0022-sctp-restart-RTT-measurement-when-the-timed-chunk-is.patch \
     file://0016-sctp-drop-late-fragments-of-skipped-messages.patch \
     file://0019-sctp-deliver-the-lobby-first-when-partial-delivery-e.patch \
-    file://0017-sctp-only-abort-the-partial-delivery-a-FORWARD-TSN-s.patch \
     file://0018-sctp-only-start-partial-delivery-when-the-message-ca.patch \
+    file://0033-sctp-don-t-queue-a-partial-delivery-event-on-a-close.patch \
+    file://0034-sctp-end-partial-delivery-when-the-association-resta.patch \
+    file://0017-sctp-only-abort-the-partial-delivery-a-FORWARD-TSN-s.patch \
+    file://0035-sctp-take-the-RCU-read-lock-in-sctp_bind_addr_state.patch \
     file://0012-sctp-Track-runs-of-contiguous-fragments-in-reassembl.patch \
     file://0014-sctp-Limit-how-much-is-queued-below-a-socket.patch \
     file://0020-sctp-Hold-partial-delivery-pieces-until-there-s-pd_p.patch \
@@ -54,10 +52,10 @@ KERNEL_FEATURES:append:tegra = " features/frc/bpmp-debugfs-async.scc features/fr
 # passing PAHOLE=false to make only when KERNEL_DEBUG is "True".
 KERNEL_DEBUG = "True"
 
-# Newer than the 6.18.52 oe-core 6.0.4 has: 6.18.59 is the newest
+# Newer than the 6.18.52 oe-core 6.0.4 has: 6.18.67 is the newest
 # linux-yocto 6.18.  meta-tegra's patch queue moves with it, to the one
-# refreshed against 6.18.59.
-LINUX_VERSION = "6.18.59"
-SRCREV_machine = "582762f4ac66e79c16b088b3fbb5a67a57a15d88"
-SRCREV_meta = "cf1eb35154969907fb08e980fe6d1881c97d6a97"
-SRCREV_tegrameta = "1bf0077574169c8724f994a2088221212e88b24f"
+# refreshed against 6.18.67.
+LINUX_VERSION = "6.18.67"
+SRCREV_machine = "033151ce313abe9b673cd2f4ada61bbf966e18e5"
+SRCREV_meta = "a14d65380334342cbf01ce4760fbad03569a85a3"
+SRCREV_tegrameta = "34c7a6a2b81ba7035612a2fee040c60a7acf1eb1"
